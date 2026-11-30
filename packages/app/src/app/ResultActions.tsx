@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { t } from '../i18n';
 import { ResultPopover } from './ResultPopover';
+import { MoreIcon } from '../lib/icons';
 
 export type SiteAction = 'only' | 'exclude' | 'block' | 'boost';
 export type SiteActionHandler = (action: SiteAction, domain: string) => void | Promise<void>;
@@ -20,7 +21,7 @@ export function ResultActions({ url, onSiteAction }: { url: string; onSiteAction
   };
   return (
     <ResultPopover label={t('resultUx.site.menu', { domain })} triggerClass="result-site-trigger" trigger={
-      <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></svg>
+      <MoreIcon />
     }>
       {(close) => <>
         <p className="result-ux-popover-title">{domain}</p>

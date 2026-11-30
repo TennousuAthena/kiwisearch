@@ -58,7 +58,7 @@ export function LlmFields({ value, onChange, label }: { value: LlmSettings; onCh
         ))}
       </div>
       <div className="field-grid">
-        <Field label={t('options.llm.baseUrlLabel')} hint={requestUrl ? t('options.llm.requestUrl', { url: requestUrl }) : t('options.llm.baseUrlHint')}>
+        <Field label={t('options.llm.baseUrlLabel')} hint={requestUrl && t('options.llm.requestUrl', { url: requestUrl })}>
           <input value={profile.baseUrl} onChange={(event) => {
             addressEdited.current = true;
             onChange(editLlmEndpoint(settings, event.target.value));

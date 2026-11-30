@@ -226,7 +226,6 @@ export default function OnboardingApp() {
               </>
             ) : (
               <>
-                <p className="ob-lead">{t('onboarding.sync.lead')}</p>
                 <Field label={t('options.sync.deviceNameLabel')}>
                   <input value={deviceName} onChange={(event) => setDeviceName(event.target.value)} />
                 </Field>
@@ -243,13 +242,11 @@ export default function OnboardingApp() {
         ) : current === 'welcome' ? (
           <section className="ob-welcome" aria-labelledby="ob-title">
             <h1 id="ob-title" ref={heading} tabIndex={-1}>{t('onboarding.welcome.title')}</h1>
-            <p className="ob-lead">{t('onboarding.welcome.lead')}</p>
             <ul className="ob-points">
-              <li><GlobeIcon /><div><strong>{t('onboarding.welcome.point1Title')}</strong><p>{t('onboarding.welcome.point1')}</p></div></li>
-              <li><SearchIcon /><div><strong>{t('onboarding.welcome.point2Title')}</strong><p>{t('onboarding.welcome.point2')}</p></div></li>
-              <li><SparkleIcon /><div><strong>{t('onboarding.welcome.point3Title')}</strong><p>{t('onboarding.welcome.point3')}</p></div></li>
+              <li><GlobeIcon /><div><strong>{t('onboarding.welcome.point1Title')}</strong></div></li>
+              <li><SearchIcon /><div><strong>{t('onboarding.welcome.point2Title')}</strong></div></li>
+              <li><SparkleIcon /><div><strong>{t('onboarding.welcome.point3Title')}</strong></div></li>
             </ul>
-            <p className="note">{t('onboarding.welcome.privacy')}</p>
             <div className="ob-start">
               <button type="button" className="btn btn-primary ob-big" onClick={() => { go(1); runProbe(); }}>{t('onboarding.welcome.start')}<ArrowRightIcon /></button>
               <button type="button" className="btn ob-big" onClick={() => {
@@ -267,7 +264,6 @@ export default function OnboardingApp() {
             {current === 'sources' && (
               <section aria-labelledby="ob-title">
                 <h1 id="ob-title" ref={heading} tabIndex={-1}>{t('onboarding.sources.title')}</h1>
-                <p className="ob-lead">{t('onboarding.sources.lead')}</p>
                 <SourcesStep config={config} probe={probe} results={results} autoOff={autoOff} onToggle={toggle} onProbe={runProbe} />
                 {nav()}
               </section>
@@ -276,7 +272,6 @@ export default function OnboardingApp() {
             {current === 'login' && (
               <section aria-labelledby="ob-title">
                 <h1 id="ob-title" ref={heading} tabIndex={-1}>{t('onboarding.login.title')}</h1>
-                <p className="ob-lead">{t('onboarding.login.lead')}</p>
                 {platforms.length ? (
                   <ul className="ob-platforms">
                     {platforms.map((id) => {
@@ -300,17 +295,14 @@ export default function OnboardingApp() {
             {current === 'ai' && (
               <section aria-labelledby="ob-title">
                 <h1 id="ob-title" ref={heading} tabIndex={-1}>{t('onboarding.ai.title')}</h1>
-                <p className="ob-lead">{t('onboarding.ai.lead')}</p>
                 <div className="card">
                   <strong className="card-title">{t('onboarding.ai.modelTitle')}</strong>
-                  <p className="card-lead">{t('onboarding.ai.modelLead')}</p>
                   <div className="card-body">
                     <LlmFields value={config.llm} label={t('onboarding.ai.modelTitle')} onChange={(patch) => setConfig((c) => ({ ...c, llm: { ...c.llm, ...patch } }))} />
                   </div>
                 </div>
                 <div className="card">
                   <strong className="card-title">{t('onboarding.ai.decisionTitle')}</strong>
-                  <p className="card-lead">{t('onboarding.ai.decisionLead')}</p>
                   <div className="card-body">
                     <DecisionFields judge={config.judge} onChange={(patch) => setConfig((c) => ({ ...c, judge: { ...c.judge, provider: 'systemone', ...patch } }))} />
                   </div>
@@ -323,7 +315,6 @@ export default function OnboardingApp() {
             {current === 'start' && (
               <section aria-labelledby="ob-title">
                 <h1 id="ob-title" ref={heading} tabIndex={-1}>{t('onboarding.start.title')}</h1>
-                <p className="ob-lead">{t('onboarding.start.lead')}</p>
                 <div className="card">
                   <strong className="card-title">{t('onboarding.start.uiTitle')}</strong>
                   <div className="card-body"><InterfaceSource /></div>

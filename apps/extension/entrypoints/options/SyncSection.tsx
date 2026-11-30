@@ -165,7 +165,7 @@ export function SyncSection({ connectionOnly = false }: { connectionOnly?: boole
     <div className="adv-block" id="sync-connection">
       <h3>{t('options.sync.connection')}</h3>
       <fieldset disabled={!status || busy} onChange={() => setSaved(false)}>
-          <Field label={t('options.sync.relayUrlLabel')} hint={t('options.sync.relayUrlHint')} wide>
+          <Field label={t('options.sync.relayUrlLabel')} wide>
             <input
               type="url"
               value={relayUrl}
@@ -365,25 +365,21 @@ export function SyncSection({ connectionOnly = false }: { connectionOnly?: boole
                 checked={status?.categories.search ?? true}
                 onChange={(val) => updateCategory('search', val)}
                 title={t('options.sync.catSearchTitle')}
-                hint={t('options.sync.catSearchHint')}
               />
               <SwitchRow
                 checked={status?.categories.filters ?? true}
                 onChange={(val) => updateCategory('filters', val)}
                 title={t('options.sync.catFiltersTitle')}
-                hint={t('options.sync.catFiltersHint')}
               />
               <SwitchRow
                 checked={status?.categories.ui ?? true}
                 onChange={(val) => updateCategory('ui', val)}
                 title={t('options.sync.catUiTitle')}
-                hint={t('options.sync.catUiHint')}
               />
               <SwitchRow
                 checked={status?.categories.keys ?? false}
                 onChange={(val) => updateCategory('keys', val)}
                 title={t('options.sync.catKeysTitle')}
-                hint={t('options.sync.catKeysHint')}
               />
             </div>
           </div>
@@ -391,7 +387,6 @@ export function SyncSection({ connectionOnly = false }: { connectionOnly?: boole
           <div className="card">
             <div className="card-body flat">
               <h3>{t('options.sync.manualTitle')}</h3>
-              <p className="note">{t('options.sync.manualHint')}</p>
               <div className="sync-button-row">
                 <button
                   type="button"
