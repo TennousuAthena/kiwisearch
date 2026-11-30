@@ -28,9 +28,9 @@ export function SwitchRow({ checked, onChange, title, hint, disabled }: { checke
 }
 
 /** A few exclusive choices side by side, for a setting that changes what the controls under it are. */
-export function Segmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { value: T; label: string }[]; onChange: (next: T) => void }) {
+export function Segmented<T extends string>({ label, value, options, onChange, stacked }: { label: string; value: T; options: { value: T; label: string }[]; stacked?: boolean | 'narrow'; onChange: (next: T) => void }) {
   return (
-    <div className="segmented" role="radiogroup" aria-label={label}>
+    <div className={stacked === 'narrow' ? 'segmented segmented-stacked-narrow' : stacked ? 'segmented segmented-stacked' : 'segmented'} role="radiogroup" aria-label={label} aria-orientation={stacked === true ? 'vertical' : undefined}>
       {options.map((option, index) => (
         <button key={option.value} type="button" role="radio" aria-checked={option.value === value} tabIndex={option.value === value || (!options.some((item) => item.value === value) && index === 0) ? 0 : -1} className="seg" onClick={() => onChange(option.value)} onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
