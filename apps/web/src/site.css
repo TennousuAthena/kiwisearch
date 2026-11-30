@@ -6,7 +6,7 @@ body { margin: 0; }
   align-items: center;
   justify-content: space-between;
   gap: 1.25rem 2.25rem;
-  padding: 1.25rem clamp(1.5rem, 4vw, 3.75rem);
+  padding: 1.25rem 1.5rem;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
 }
@@ -16,18 +16,23 @@ body { margin: 0; }
 .site-header nav a { color: var(--fg-2); text-decoration: none; padding: 0.25rem 0; border-bottom: 2px solid transparent; }
 .site-header nav a:hover { color: var(--fg); }
 .site-header nav a[aria-current='page'] { color: var(--accent); border-bottom-color: var(--accent); }
-.doc { max-width: 46rem; margin: 0 auto; padding: clamp(2.25rem, 5vw, 5.25rem) clamp(1.5rem, 4vw, 3rem) 6rem; line-height: 1.7; }
+.doc { max-width: 46rem; margin: 0 auto; padding: 2.25rem 1.5rem 6rem; line-height: 1.7; }
 .doc h1 { font-size: 1.125rem; letter-spacing: -0.03em; line-height: 1.15; margin: 0 0 1.5rem; color: var(--accent); }
 .doc h2 { font-size: 1.125rem; margin: 3.5rem 0 0.75rem; }
 .doc p, .doc ul, .doc ol { margin: 1rem 0; }
 .doc li { margin: 0.25rem 0; }
 .doc a { color: var(--link); }
 .doc code { font-family: var(--font-mono); font-size: 1em; background: var(--surface-2); padding: 0.1em 0.35em; border-radius: 0.5rem; overflow-wrap: anywhere; }
-.doc .lead { font-size: 1.125rem; color: var(--fg-2); }
+.doc .lead { font-size: 1rem; color: var(--fg-2); }
 .doc .note { color: var(--fg-3); font-size: 0.875rem; }
 .doc .actions { display: flex; flex-wrap: wrap; gap: 1.25rem; margin: 2.25rem 0 0.75rem; }
 .doc .btn { text-decoration: none; }
 .doc .btn.primary { background: var(--accent-solid); color: var(--on-accent); border-color: transparent; }
 .doc .btn.primary:hover { background: var(--accent-solid-hover); }
-.site-footer { padding: 3rem clamp(1.5rem, 4vw, 3.75rem); border-top: 1px solid var(--border); color: var(--fg-3); font-size: 0.875rem; text-align: center; }
+.site-footer { padding: 3rem 1.5rem; border-top: 1px solid var(--border); color: var(--fg-3); font-size: 0.875rem; text-align: center; }
 .site-footer p { margin: 0; }
+@media (min-width: 64rem) {
+  .site-header { padding-inline: 3.75rem; }
+  .doc { padding: 5.25rem 3rem 6rem; }
+  .site-footer { padding-inline: 3.75rem; }
+}

@@ -110,7 +110,7 @@
 .field { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; }
 .field-wide { grid-column: 1 / -1; }
 .field > span { color: var(--fg-2); font-size: 0.875rem; font-weight: 500; }
-.field > small, .tags-field > small { color: var(--fg-3); font-size: 0.875rem; line-height: 1.5; }
+.field > small, .tags-field > small { color: var(--fg-3); font-size: 0.875rem; line-height: 1.5; overflow-wrap: anywhere; }
 
 .presets { display: flex; flex-wrap: wrap; gap: 0.75rem; }
 .presets .btn { border-radius: 2.5rem; }
@@ -242,7 +242,7 @@
   .options-body { padding: 2rem 1.5rem 4.5rem; }
   .field-grid, .field-grid.weights { grid-template-columns: minmax(0, 1fr); }
   .source-main { grid-template-columns: auto auto minmax(0, 1fr); }
-  .source-side { grid-column: 3; justify-content: flex-start; }
+  .source-side { grid-column: 3; justify-content: flex-start; flex-wrap: wrap; }
   .source-fields { padding-left: 1.5rem; }
   .group-head .presets { margin-left: 0; width: 100%; }
   .copy-item { grid-template-columns: minmax(0, 1fr) auto; }
@@ -289,3 +289,8 @@
 .interface-source .preference-check span { order: -1; }
 .default-search > * + * { margin-top: 0.75rem; }
 .section h2[tabindex='-1']:focus { outline: 0; }
+@media (max-width: 680px) {
+  .segmented { flex-wrap: wrap; }
+  .seg { padding: 0 0.75rem; }
+  .source-main > .source-name:nth-child(2), .source-main > .source-name:nth-child(2) + .source-side { grid-column: 2 / -1; }
+}
