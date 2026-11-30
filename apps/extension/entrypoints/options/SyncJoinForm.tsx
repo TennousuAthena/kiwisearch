@@ -37,7 +37,7 @@ export function SyncJoinForm({ deviceName, busy, onJoin }: {
           autoComplete="off" spellCheck={false} onChange={(event) => setPhrase(event.target.value)} />
       </Field>
       <Field label={t('options.sync.joinConflictLabel')} wide>
-        <Segmented<SyncJoinConflictMode> label={t('options.sync.joinConflictLabel')} value={conflictMode}
+        <Segmented<SyncJoinConflictMode> stacked label={t('options.sync.joinConflictLabel')} value={conflictMode}
           onChange={setConflictMode} options={[
             { value: 'group', label: t('options.sync.joinConflictGroup') },
             { value: 'merge', label: t('options.sync.joinConflictMerge') },

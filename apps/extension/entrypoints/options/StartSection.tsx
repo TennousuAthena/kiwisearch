@@ -33,7 +33,6 @@ export function StartSection({ config, health }: Props) {
         </li>
         <li>
           <h3>{t('options.start.loginTitle')}</h3>
-          <p className="note">{t('options.start.loginNote')}</p>
           {platforms.length ? (
             <ul className="start-platforms">
               {platforms.map((id) => {

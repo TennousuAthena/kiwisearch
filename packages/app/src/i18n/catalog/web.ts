@@ -9,7 +9,6 @@ export const web = {
   'web.install.store': '从浏览器商店安装',
   'web.install.browser': '浏览器',
   'web.install.chooseBrowser': '选择浏览器',
-  'web.install.eyebrow': '浏览器扩展',
   'web.install.storePending': '{store} · 尚未上架',
   'web.install.storeReady': '{store}',
   'web.install.desktop': '请选择要安装扩展的桌面浏览器。',

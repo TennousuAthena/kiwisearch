@@ -15,7 +15,6 @@ export const settingsUx = {
   'options.ux.sourceCount': '显示 {count} 个来源',
   'options.ux.sourceEmpty': '没有符合条件的来源',
   'options.ux.clearSourceFilter': '清除筛选',
-  'options.ux.filteredPresets': '筛选期间隐藏分组预设，避免修改未显示的来源。',
   'options.ux.undoPreset': '撤销预设',
   'options.ux.presetApplied': '已应用“{group}”预设，可撤销本组开关的更改',
   'options.ux.presetUndone': '已撤销“{group}”预设，保留之后调整的开关',

@@ -26,7 +26,7 @@ export function DecisionFields({ judge, onChange }: { judge: Judge; onChange: (p
         <Field label={t('options.decision.modelLabel')}>
           <input value={judge.model} placeholder="jev-latest" onChange={(event) => onChange({ model: event.target.value })} />
         </Field>
-        <Field label="API Key" hint={t('options.decision.keyHint')}>
+        <Field label="API Key">
           <SecretInput label={t('options.decision.keyAria')} value={judge.apiKey} placeholder={t('options.decision.keyPlaceholder')} onChange={(apiKey) => onChange({ apiKey })} />
         </Field>
       </div>

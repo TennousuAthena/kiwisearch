@@ -29,7 +29,6 @@ export function InterfaceSource() {
 
   return (
     <div className="interface-source">
-      <p className="note">{t('options.start.uiNote')}</p>
       <fieldset disabled={!ready}>
         <legend className="sr-only">{t('options.start.uiTitle')}</legend>
         <div className="preference-segments two">
@@ -40,7 +39,6 @@ export function InterfaceSource() {
             </label>
           ))}
         </div>
-        <p className="note">{t(source === 'site' ? 'options.start.uiSiteHint' : 'options.start.uiLocalHint')}</p>
       </fieldset>
       {source === 'site' && (
         <>
@@ -52,7 +50,6 @@ export function InterfaceSource() {
           {denied && <p className="note" role="alert">{t('options.start.uiFallbackDenied')}</p>}
         </>
       )}
-      <p className="note">{t('options.start.uiToolbar')}</p>
     </div>
   );
 }

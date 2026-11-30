@@ -78,7 +78,7 @@ export function SourcesStep({ config, probe, results, autoOff, onToggle, onProbe
                       <SourceLogo id={id} />
                       <label className="ob-source-name" htmlFor={`ob-switch-${id}`}>
                         <strong>{sourceLabel(id)}</strong>
-                        <span>{needsKey ? t('onboarding.sources.needsKey') : t(`source.blurb.${id}`)}</span>
+                        {needsKey && <span>{t('onboarding.sources.needsKey')}</span>}
                       </label>
                       {reach && <span className={`ob-reach ${reach.tone}`}>{reach.tone === 'busy' ? <span className="ob-spinner" aria-hidden="true" /> : reach.tone === 'ok' ? <span className="dot" /> : <TriangleAlertIcon />}{reach.text}</span>}
                     </li>

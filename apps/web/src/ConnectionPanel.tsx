@@ -82,7 +82,6 @@ export function ConnectionPanel({ state, query: initial, onOpenLocal, store = sa
           </>}
         </section>
         <section className="panel-connection" aria-labelledby="connection-title">
-          {state === 'missing' && <p className="panel-eyebrow">{t('web.install.eyebrow')}</p>}
           <h1 className="panel-title" id="connection-title">{panelTitle(state)}</h1>
           {state === 'missing' && <>
             <p className="panel-hint">{t('web.missing.hint')}</p>

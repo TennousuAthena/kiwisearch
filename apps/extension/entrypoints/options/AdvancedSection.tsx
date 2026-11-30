@@ -45,15 +45,14 @@ export function AdvancedSection({ config, bridge, onChange, onBridge, onWeight, 
         <div className="adv-block">
           <h3>{t('options.advanced.pacingTitle')}</h3>
           <div className="field-grid">
-            <NumberField label={t('options.advanced.minInterval')} hint={t('options.advanced.minIntervalHint')} value={config.renderer.minIntervalMs} min={0} step={500} onChange={(minIntervalMs) => setRenderer({ minIntervalMs })} />
+            <NumberField label={t('options.advanced.minInterval')} value={config.renderer.minIntervalMs} min={0} step={500} onChange={(minIntervalMs) => setRenderer({ minIntervalMs })} />
             <NumberField label={t('options.advanced.workerIdle')} value={config.renderer.workerIdleMinutes} min={1} onChange={(workerIdleMinutes) => setRenderer({ workerIdleMinutes })} />
           </div>
-          <SwitchRow checked={config.renderer.focusOnCaptcha} onChange={(focusOnCaptcha) => setRenderer({ focusOnCaptcha })} title={t('options.advanced.focusTitle')} hint={t('options.advanced.focusHint')} />
+          <SwitchRow checked={config.renderer.focusOnCaptcha} onChange={(focusOnCaptcha) => setRenderer({ focusOnCaptcha })} title={t('options.advanced.focusTitle')} />
         </div>
 
         <div className="adv-block">
           <h3>{t('options.advanced.weightsTitle')}</h3>
-          <p className="note">{t('options.advanced.weightsNote')}</p>
           <div className="field-grid weights">
             {enabled.map((id) => (
               <NumberField key={id} label={sourceLabel(id)} value={config.sources[id]?.weight ?? 1} min={0.1} max={5} step={0.1} onChange={(weight) => onWeight(id, weight)} />
@@ -68,7 +67,6 @@ export function AdvancedSection({ config, bridge, onChange, onBridge, onWeight, 
             checked={wikipediaFoldEnabled(config.judge.foldWikipediaEditions, browserTag)}
             onChange={(foldWikipediaEditions) => setJudge({ foldWikipediaEditions })}
             title={t('options.advanced.wikipediaFoldTitle')}
-            hint={t('options.advanced.wikipediaFoldHint')}
           />
         </div>
 
@@ -76,20 +74,20 @@ export function AdvancedSection({ config, bridge, onChange, onBridge, onWeight, 
           <h3>{t('options.advanced.decisionParamsTitle')}</h3>
           <div className="field-grid">
             <NumberField label={t('options.advanced.candidates')} value={config.judge.candidates} min={5} max={50} onChange={(candidates) => setJudge({ candidates })} />
-            <NumberField label={t('options.advanced.hideAbove')} hint={t('options.advanced.hideAboveHint')} value={config.judge.hideAbove} min={0.5} max={0.95} step={0.05} onChange={(hideAbove) => setJudge({ hideAbove })} />
-            <NumberField label={t('options.advanced.judgeTimeout')} hint={t('options.advanced.judgeTimeoutHint')} value={config.judge.timeoutMs} min={1000} step={500} onChange={(timeoutMs) => setJudge({ timeoutMs })} />
-            <NumberField label={t('options.advanced.intentThreshold')} hint={t('options.advanced.intentThresholdHint')} value={config.intent.threshold} min={0.3} max={0.95} step={0.05} onChange={(threshold) => setIntent({ threshold })} />
+            <NumberField label={t('options.advanced.hideAbove')} value={config.judge.hideAbove} min={0.5} max={0.95} step={0.05} onChange={(hideAbove) => setJudge({ hideAbove })} />
+            <NumberField label={t('options.advanced.judgeTimeout')} value={config.judge.timeoutMs} min={1000} step={500} onChange={(timeoutMs) => setJudge({ timeoutMs })} />
+            <NumberField label={t('options.advanced.intentThreshold')} value={config.intent.threshold} min={0.3} max={0.95} step={0.05} onChange={(threshold) => setIntent({ threshold })} />
             <NumberField label={t('options.advanced.intentTimeout')} value={config.intent.timeoutMs} min={500} step={500} onChange={(timeoutMs) => setIntent({ timeoutMs })} />
-            <NumberField label={t('options.advanced.switchThreshold')} hint={t('options.advanced.switchThresholdHint')} value={config.intent.switchThreshold} min={0.5} max={0.99} step={0.05} onChange={(switchThreshold) => setIntent({ switchThreshold })} />
+            <NumberField label={t('options.advanced.switchThreshold')} value={config.intent.switchThreshold} min={0.5} max={0.99} step={0.05} onChange={(switchThreshold) => setIntent({ switchThreshold })} />
           </div>
-          <SwitchRow checked={config.intent.autoSwitch} onChange={(autoSwitch) => setIntent({ autoSwitch })} title={t('options.advanced.autoSwitchTitle')} hint={t('options.advanced.autoSwitchHint')} />
+          <SwitchRow checked={config.intent.autoSwitch} onChange={(autoSwitch) => setIntent({ autoSwitch })} title={t('options.advanced.autoSwitchTitle')} />
         </div>
 
         <div className="adv-block">
           <h3>{t('options.advanced.academicTitle')}</h3>
           <div className="field-grid">
             <NumberField label={t('options.advanced.landmarks')} value={config.academic.landmarks} min={1} max={10} onChange={(landmarks) => onChange((c) => ({ ...c, academic: { ...c.academic, landmarks } }))} />
-            <NumberField label={t('options.advanced.academicTimeout')} hint={t('options.advanced.academicTimeoutHint')} value={config.academic.timeoutMs} min={3000} step={1000} onChange={(timeoutMs) => onChange((c) => ({ ...c, academic: { ...c.academic, timeoutMs } }))} />
+            <NumberField label={t('options.advanced.academicTimeout')} value={config.academic.timeoutMs} min={3000} step={1000} onChange={(timeoutMs) => onChange((c) => ({ ...c, academic: { ...c.academic, timeoutMs } }))} />
           </div>
         </div>
 
