@@ -422,6 +422,7 @@ example.com/blog             只屏蔽网站里的这个栏目
   'options.sync.deviceNamePlaceholder': '例如：MacBook Pro',
   'options.sync.relayUrlLabel': '中继地址（WebSocket）',
   'options.sync.relayUrlPlaceholder': 'wss://relay.kiwi.moe',
+  'options.sync.relayUrlHint': '留空时仅使用手动连接码。',
   'options.sync.restoreRelayDefault': '恢复默认',
   'options.sync.stunTitle': '使用 STUN 直连',
   'options.sync.stunUrlsLabel': 'STUN 服务器（每行一个）',

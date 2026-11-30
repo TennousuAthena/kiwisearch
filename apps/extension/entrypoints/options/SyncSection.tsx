@@ -165,7 +165,7 @@ export function SyncSection({ connectionOnly = false }: { connectionOnly?: boole
     <div className="adv-block" id="sync-connection">
       <h3>{t('options.sync.connection')}</h3>
       <fieldset disabled={!status || busy} onChange={() => setSaved(false)}>
-          <Field label={t('options.sync.relayUrlLabel')} wide>
+          <Field label={t('options.sync.relayUrlLabel')} hint={t('options.sync.relayUrlHint')} wide>
             <input
               type="url"
               value={relayUrl}
