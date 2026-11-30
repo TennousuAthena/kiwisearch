@@ -1,4 +1,5 @@
 import { CONFIG_VERSION } from '@kiwi-search/core';
+import { defaultDeviceName } from './deviceName';
 import {
   canonicalJson,
   classifySyncPath,
@@ -116,13 +117,6 @@ export interface SyncServiceDeps {
   storage?: SyncStorageAdapter;
   transportFactory?: (onEvent: (event: TransportEvent) => void) => SyncTransport;
   applyRemoteConfigPatches: (patches: SettingsPatch[], pairedSearxngUrl?: string) => Promise<void>;
-}
-
-function defaultDeviceName(): string {
-  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
-  const browserName = /Firefox/i.test(ua) ? 'Firefox' : /Edg\//i.test(ua) ? 'Edge' : 'Chrome';
-  const os = /Mac/i.test(ua) ? 'macOS' : /Win/i.test(ua) ? 'Windows' : /Linux/i.test(ua) ? 'Linux' : 'Device';
-  return `${browserName} (${os})`;
 }
 
 export class SyncService {
