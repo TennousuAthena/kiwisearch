@@ -26,8 +26,10 @@ interface PendingRequest {
 const HANDSHAKE_GRACE_MS = 4000;
 
 const STORAGE_KEY = 'kiwiRenderer';
+const VALID_TTL_MS = 1000;
 const withStateLock = createAsyncLock();
 let cachedState: RendererState | undefined;
+let validatedAt = 0;
 let statePromise: Promise<RendererState | null> | undefined;
 const pendingById = new Map<string, PendingRequest>();
 const pendingByTab = new Map<number, PendingRequest>();
@@ -70,31 +72,41 @@ function ownsTab(state: RendererState, tab: Browser.tabs.Tab): boolean {
     (tab.groupId === undefined || tab.groupId === -1) && !tab.pinned;
 }
 
-async function validState(state: RendererState | null): Promise<RendererState | null> {
+async function validState(state: RendererState | null, force = false): Promise<RendererState | null> {
   if (!state) return null;
+  if (!force && validatedAt > 0 && Date.now() - validatedAt < VALID_TTL_MS && releasedTabs.size === 0) return state;
   try {
     const window = await browser.windows.get(state.windowId);
     if (window.incognito || window.type !== 'normal') return null;
   } catch {
+    validatedAt = 0;
     return null;
   }
   let changed = false;
-  for (const [id, tabId] of Object.entries(state.tabs) as [SourceId, number][]) {
-    try {
-      if (ownsTab(state, await browser.tabs.get(tabId))) continue;
-    } catch {
-      // The user closed this tab or its window.
-    }
+  const entries = Object.entries(state.tabs) as [SourceId, number][];
+  const owned = await Promise.all(
+    entries.map(async ([id, tabId]) => {
+      try {
+        return { id, ok: ownsTab(state, await browser.tabs.get(tabId)) };
+      } catch {
+        // The user closed this tab or its window.
+        return { id, ok: false };
+      }
+    }),
+  );
+  for (const { id, ok } of owned) {
+    if (ok) continue;
     delete state.tabs[id];
     delete state.lastUsedByEngine[id];
     changed = true;
   }
   if (changed) await saveState(state);
+  validatedAt = Date.now();
   return state;
 }
 
-async function ensureState(engineId: SourceId): Promise<RendererState> {
-  const existing = await validState(await readState());
+async function ensureState(engineId: SourceId, forceValidate = false): Promise<RendererState> {
+  const existing = await validState(await readState(), forceValidate);
   if (existing) return existing;
   const { id: windowId, initialTabId } = await createWorkerWindow();
   const tabId = initialTabId ?? (await browser.tabs.create({ windowId, url: 'about:blank', active: false })).id;
@@ -108,6 +120,7 @@ async function ensureState(engineId: SourceId): Promise<RendererState> {
     lastUsedByEngine: {},
   };
   await saveState(state);
+  validatedAt = Date.now();
   return state;
 }
 
@@ -195,11 +208,15 @@ async function focusForCaptcha(
 
 export function runBrowserEngine(engine: BrowserEngine, query: string, opts: BrowserRunOptions): Promise<SearchHit[]> {
   return enqueue(engine.id, async () => {
-    const last = await withStateLock(async () => {
-      const state = await ensureState(engine.id);
-      return lastStarted.get(engine.id) ?? state.lastUsedByEngine[engine.id] ?? 0;
-    });
-    const waitFor = Math.max(opts.renderer.minIntervalMs, engine.minIntervalMs ?? 0) - (Date.now() - last);
+    const interval = Math.max(opts.renderer.minIntervalMs, engine.minIntervalMs ?? 0);
+    let last = lastStarted.get(engine.id);
+    if (last === undefined && interval > 0) {
+      last = await withStateLock(async () => {
+        const state = await ensureState(engine.id);
+        return lastStarted.get(engine.id) ?? state.lastUsedByEngine[engine.id] ?? 0;
+      });
+    }
+    const waitFor = interval - (Date.now() - (last ?? 0));
     if (waitFor > 0) await pause(waitFor, opts.signal);
     if (opts.signal.aborted) throw opts.signal.reason ?? new Error('Search cancelled');
     const tabId = await withStateLock(async () => {
@@ -336,7 +353,7 @@ export async function handleWorkerMessage(message: unknown, sender: Browser.runt
 
 /** Brings the worker tab of a source to the front, so the user can solve a captcha or sign in. False if that source has no worker tab. */
 export async function focusWorker(source: string): Promise<boolean> {
-  const state = await withStateLock(async () => validState(await readState()));
+  const state = await withStateLock(async () => validState(await readState(), true));
   const tabId = state?.tabs[source as SourceId];
   if (state && tabId !== undefined) {
     const request = pendingByTab.get(tabId);
@@ -353,9 +370,10 @@ export async function focusWorker(source: string): Promise<boolean> {
 export async function collectIdleWorkers(): Promise<void> {
   const config = await loadConfig();
   await withStateLock(async () => {
-    const state = await validState(await readState());
+    const state = await validState(await readState(), true);
     if (!state) {
       cachedState = undefined;
+      validatedAt = 0;
       await browser.storage.session.remove(STORAGE_KEY);
       return;
     }
@@ -378,6 +396,7 @@ export async function collectIdleWorkers(): Promise<void> {
       await saveState(state);
     } else {
       cachedState = undefined;
+      validatedAt = 0;
       await browser.storage.session.remove(STORAGE_KEY);
     }
   });
@@ -388,6 +407,7 @@ export function handleWorkerTabUpdated(tabId: number, change: { pinned?: boolean
 }
 
 export function forgetWorkerTab(tabId: number): void {
+  validatedAt = 0;
   releasedTabs.add(tabId);
   const pending = pendingByTab.get(tabId);
   if (pending) {

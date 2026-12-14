@@ -194,4 +194,50 @@ describe('summary-only controls', () => {
     vi.advanceTimersByTime(60000);
     expect(controller.getState()?.summaryStatus).toBe('error'); expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('coalesces rapid summary_delta events per animation frame and flushes synchronously before summary_done', () => {
+    vi.useFakeTimers();
+    const ports: FakePort[] = [];
+    const changes: number[] = [];
+    const frame = { flush: null as (() => void) | null };
+    const controller = createSearchSessionController({
+      connect: () => { const p = new FakePort(); ports.push(p); return p; },
+      prompt: vi.fn(async () => {}),
+      onChange: (next) => { if (next) changes.push(next.summary.length); },
+      scheduleFrame: (flush) => { frame.flush = flush; return () => { frame.flush = null; }; },
+    });
+    controller.search('q', 'web');
+    ports[0].event({ type: 'summary_start', citations: [] });
+    const countBefore = changes.length;
+    ports[0].event({ type: 'summary_delta', text: 'Hel' });
+    ports[0].event({ type: 'summary_delta', text: 'lo ' });
+    ports[0].event({ type: 'summary_delta', text: 'world' });
+    // Buffered until next frame: zero intermediate React updates!
+    expect(changes.length).toBe(countBefore);
+    frame.flush?.();
+    expect(changes.length).toBe(countBefore + 1);
+    expect(controller.getState()?.summary).toBe('Hello world');
+    // Unflushed deltas flush synchronously right before summary_done so nothing is dropped.
+    ports[0].event({ type: 'summary_delta', text: '!' });
+    ports[0].event({ type: 'summary_done', text: 'Hello world!' });
+    expect(controller.getState()).toMatchObject({ summary: 'Hello world!', summaryStatus: 'done' });
+  });
+
+  it('keeps search results complete if a port disconnects while only a detached summary is still streaming', () => {
+    const { controller, ports } = setup();
+    controller.search('q', 'web');
+    ports[0].event({ type: 'fused', results: [hit('a')] });
+    ports[0].event(done([hit('a')]));
+    ports[0].event({ type: 'summary_start', citations: [{ n: 1, url: hit('a').url, title: 'a' }] });
+    ports[0].event({ type: 'summary_delta', text: 'Partial' });
+    ports[0].disconnect();
+    expect(controller.getState()).toMatchObject({
+      outcome: 'complete',
+      stage: 'done',
+      results: [hit('a')],
+      summary: 'Partial',
+      summaryStatus: 'error',
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

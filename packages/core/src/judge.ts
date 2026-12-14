@@ -1,5 +1,6 @@
 import type { Blocklist } from './blocklist';
-import { askDecision, asProbability, canFallBack, chatForJson, decisionLlm, decisionModelUsable, isHardFailure, numberFrom, postSystemOne, resolveDecisionProvider, type SystemOneResponse } from './decision';
+import { fingerprint } from './cache';
+import { askDecision, asProbability, canFallBack, chatForJson, decisionLlm, decisionModelName, decisionModelUsable, isHardFailure, numberFrom, postSystemOne, resolveDecisionProvider, type SystemOneResponse } from './decision';
 import { errorMessage, withTimeout } from './http';
 import { coreMessages } from './messages';
 import { truncate } from './text';
@@ -190,7 +191,14 @@ async function judgeWithChatModel(query: string, candidates: FusedResult[], conf
   return { judgments, error };
 }
 
-/** Judge each candidate; whatever finished before the deadline is kept. */
+const DECISION_CACHE_TTL_MS = 10 * 60_000;
+
+function judgeCacheKey(query: string, candidate: FusedResult, via: string, model: string, rulesHash: string): string {
+  const textSig = fingerprint(`${candidate.title}\n${candidate.snippet}\n${candidate.content?.slice(0, 600) ?? ''}`);
+  return `judge|${via}|${model}|${rulesHash}|${query.trim().toLowerCase()}|${candidate.key}|${textSig}`;
+}
+
+/** Judge each candidate; whatever finished before the deadline is kept. Cached judgments skip network calls. */
 export async function judgeResults(
   query: string,
   candidates: FusedResult[],
@@ -199,25 +207,55 @@ export async function judgeResults(
   signal?: AbortSignal,
 ): Promise<JudgeOutcome> {
   const { judge } = config;
-  if (resolveDecisionProvider(config) === 'llm') return judgeWithChatModel(query, candidates, config, env, signal);
+  const via = resolveDecisionProvider(config);
+  const model = decisionModelName(config);
+  const rules = ruleList(judge);
+  const rulesHash = rules.length ? fingerprint(rules.join('\n')) : '';
   const judgments = new Map<string, Judgment>();
+  const pending: FusedResult[] = [];
+  if (env.decisionCache && via) {
+    for (const candidate of candidates) {
+      const hit = env.decisionCache.get(judgeCacheKey(query, candidate, via, model, rulesHash)) as Judgment | undefined;
+      if (hit) judgments.set(candidate.key, hit);
+      else pending.push(candidate);
+    }
+    if (!pending.length) return { judgments };
+  } else {
+    pending.push(...candidates);
+  }
+  const cacheAll = (fresh: Map<string, Judgment>) => {
+    if (!env.decisionCache || !via) return;
+    for (const candidate of pending) {
+      const judgment = fresh.get(candidate.key);
+      if (judgment) env.decisionCache.set(judgeCacheKey(query, candidate, via, model, rulesHash), judgment, DECISION_CACHE_TTL_MS);
+    }
+  };
+  if (via === 'llm') {
+    const outcome = await judgeWithChatModel(query, pending, config, env, signal);
+    cacheAll(outcome.judgments);
+    for (const [k, v] of outcome.judgments) judgments.set(k, v);
+    return { judgments, error: outcome.error };
+  }
+  const fresh = new Map<string, Judgment>();
   let error: string | undefined;
   let refused = false;
   const deadline = withTimeout(signal, judge.timeoutMs);
-  const ruleCount = ruleList(judge).length;
+  const ruleCount = rules.length;
   try {
-    await mapPool(candidates, CONCURRENCY, async (candidate) => {
+    await mapPool(pending, CONCURRENCY, async (candidate) => {
       if (deadline.signal.aborted) return;
       try {
         const { answers } = await postSystemOne<SystemOneResponse>(env, judge, buildJudgeRequest(query, candidate, judge), deadline.signal);
         const relevance = answers.relevance?.score;
         const junk = answers.junk?.noul;
         if (typeof relevance !== 'number' || typeof junk !== 'number') throw new Error('unexpected System One response');
-        judgments.set(candidate.key, {
+        const judgment: Judgment = {
           relevance,
           junk,
           rules: Array.from({ length: ruleCount }, (_, index) => answers[`rule_${index}`]?.noul ?? 0),
-        });
+        };
+        fresh.set(candidate.key, judgment);
+        judgments.set(candidate.key, judgment);
       } catch (e) {
         if (signal?.aborted) throw e;
         refused ||= isHardFailure(e, deadline.signal);
@@ -228,8 +266,14 @@ export async function judgeResults(
     deadline.cancel();
   }
   signal?.throwIfAborted();
+  cacheAll(fresh);
   // The dedicated model refused every request (a region block, a bad key): the chat model judges instead.
-  if (!judgments.size && refused && canFallBack(config)) return judgeWithChatModel(query, candidates, config, env, signal);
+  if (!fresh.size && refused && canFallBack(config)) {
+    const fallback = await judgeWithChatModel(query, pending, config, env, signal);
+    cacheAll(fallback.judgments);
+    for (const [k, v] of fallback.judgments) judgments.set(k, v);
+    return { judgments, error: fallback.error };
+  }
   return { judgments, error };
 }
 
@@ -355,11 +399,24 @@ export async function flagInjectedContents(
 ): Promise<Set<string>> {
   const { judge } = config;
   const flagged = new Set<string>();
+  const via = resolveDecisionProvider(config);
+  const model = decisionModelName(config);
+  const cacheKeyFor = (text: string) => (via ? `inject|${via}|${model}|${query.trim().toLowerCase()}|${fingerprint(text)}` : undefined);
+  const pending: [string, string][] = [];
+  for (const [key, text] of contents) {
+    const ck = env.decisionCache ? cacheKeyFor(text) : undefined;
+    const cached = ck ? (env.decisionCache!.get(ck) as { score: number } | undefined) : undefined;
+    if (cached) {
+      if (cached.score >= judge.hideAbove) flagged.add(key);
+    } else {
+      pending.push([key, text]);
+    }
+  }
+  if (!pending.length) return flagged;
   const deadline = withTimeout(signal, judge.timeoutMs);
-  if (resolveDecisionProvider(config) === 'llm') {
+  if (via === 'llm') {
     // A chat model reads a few pages per request instead of one.
-    const entries = [...contents];
-    const groups = Array.from({ length: Math.ceil(entries.length / INJECTION_BATCH) }, (_, i) => entries.slice(i * INJECTION_BATCH, (i + 1) * INJECTION_BATCH));
+    const groups = Array.from({ length: Math.ceil(pending.length / INJECTION_BATCH) }, (_, i) => pending.slice(i * INJECTION_BATCH, (i + 1) * INJECTION_BATCH));
     try {
       await mapPool(groups, LLM_CONCURRENCY, async (group) => {
         if (deadline.signal.aborted) return;
@@ -375,8 +432,13 @@ export async function flagInjectedContents(
             ]),
           );
           const { answers } = await askDecision(env, config, { state: { query, pages }, questions }, deadline.signal);
-          group.forEach(([key], i) => {
-            if ((answers[`injection_${i}`]?.noul ?? 0) >= judge.hideAbove) flagged.add(key);
+          group.forEach(([key, text], i) => {
+            const score = answers[`injection_${i}`]?.noul;
+            if (typeof score === 'number') {
+              const ck = env.decisionCache ? cacheKeyFor(text) : undefined;
+              if (ck) env.decisionCache!.set(ck, { score }, DECISION_CACHE_TTL_MS);
+              if (score >= judge.hideAbove) flagged.add(key);
+            }
           });
         } catch (e) {
           if (signal?.aborted) throw e;
@@ -390,7 +452,7 @@ export async function flagInjectedContents(
     return flagged;
   }
   try {
-    await mapPool([...contents], CONCURRENCY, async ([key, text]) => {
+    await mapPool(pending, CONCURRENCY, async ([key, text]) => {
       if (deadline.signal.aborted) return;
       try {
         const { answers } = await postSystemOne<SystemOneResponse>(
@@ -409,7 +471,12 @@ export async function flagInjectedContents(
           },
           deadline.signal,
         );
-        if ((answers.injection?.noul ?? 0) >= judge.hideAbove) flagged.add(key);
+        const score = answers.injection?.noul;
+        if (typeof score === 'number') {
+          const ck = env.decisionCache ? cacheKeyFor(text) : undefined;
+          if (ck) env.decisionCache!.set(ck, { score }, DECISION_CACHE_TTL_MS);
+          if (score >= judge.hideAbove) flagged.add(key);
+        }
       } catch (e) {
         if (signal?.aborted) throw e;
         // A failed check leaves the page in: the summary prompt also treats sources as untrusted data.

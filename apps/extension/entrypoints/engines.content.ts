@@ -6,6 +6,7 @@ const matches = [...new Set(Object.values(BROWSER_ENGINES).filter((engine) => !(
 export default defineContentScript({
   matches,
   allFrames: false,
-  runAt: 'document_idle',
+  // DOMContentLoaded: SSR search results are already in the DOM, avoiding waiting on images/ads/analytics before extracting.
+  runAt: 'document_end',
   main: () => runEngineContent(),
 });

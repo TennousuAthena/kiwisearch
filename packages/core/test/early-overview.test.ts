@@ -220,19 +220,22 @@ describe('the early overview', () => {
     expect(sufficiency[0]).not.toHaveProperty('state.overview');
   });
 
-  it('asks the model not to think for the early overview only, unless that is switched off', async () => {
+  it('asks the model not to think by default for both early and final overviews, unless switched to default', async () => {
     const { env, chatBodies } = world();
     await runSearch('query', configFor(), env, { softDeadlineMs: 500 });
     expect(chatBodies).toHaveLength(2);
     expect(chatBodies[0]).toMatchObject({ reasoning_effort: 'none', thinking: { type: 'disabled' } });
-    expect(chatBodies[1]).not.toHaveProperty('reasoning_effort');
-    expect(chatBodies[1]).not.toHaveProperty('thinking');
+    expect(chatBodies[1]).toMatchObject({ reasoning_effort: 'none', thinking: { type: 'disabled' } });
     forgetStreamQuirks();
     const plain = world();
     const config = configFor();
     config.summary.early.thinking = 'default';
+    config.summary.thinking = 'default';
     await runSearch('query', config, plain.env, { softDeadlineMs: 500 });
     expect(plain.chatBodies[0]).not.toHaveProperty('reasoning_effort');
+    expect(plain.chatBodies[0]).not.toHaveProperty('thinking');
+    expect(plain.chatBodies[1]).not.toHaveProperty('reasoning_effort');
+    expect(plain.chatBodies[1]).not.toHaveProperty('thinking');
   });
 
   it('reads the pages for the final overview while the early one is still being written, and only once', async () => {

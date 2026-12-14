@@ -1,4 +1,5 @@
 import type { SearchMode, SourceId, SuggestMode } from '@kiwi-search/core';
+import { memo } from 'react';
 import { OptionsLink } from './OptionsLink';
 import { emptyReason } from '../lib/searchFeedback';
 import { sourceName } from '../lib/sourceMarks';
@@ -18,7 +19,7 @@ interface StatusProps {
 }
 
 /** One quiet line under the tabs: the count, plus the few things that need the user's attention. */
-export function StatusLine({ state, visibleCount, onOpenWorker, onStop, onRetry }: StatusProps) {
+export const StatusLine = memo(function StatusLine({ state, visibleCount, onOpenWorker, onStop, onRetry }: StatusProps) {
   const login = firstBlocked(state, 'login');
   const captcha = firstBlocked(state, 'captcha');
   const done = state.stage === 'done' && !state.fatal;
@@ -58,7 +59,7 @@ export function StatusLine({ state, visibleCount, onOpenWorker, onStop, onRetry 
       {done && state.mode === 'academic' && state.planError && <span title={state.planError}>{t('newtab.status.planFailed', { error: state.planError })}</span>}
     </div>
   );
-}
+});
 
 /**
  * One quiet line about the tab the decision model thinks the user wants: either "we moved you there" with the way back,

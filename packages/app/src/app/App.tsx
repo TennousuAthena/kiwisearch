@@ -81,6 +81,9 @@ export default function App() {
   const [notice, setNotice] = useState<{ text: string; undo?: DomainPreferenceUndo; previous?: 'block' | 'boost' } | null>(null);
   const [historyExpired, setHistoryExpired] = useState(false);
   const [restoreTick, setRestoreTick] = useState(0);
+  const railRef = useRef<HTMLDivElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const prevResultsDocTop = useRef<number | null>(null);
   const undoButton = useRef<HTMLButtonElement>(null);
   const navigationRevision = useRef(0);
   const snapshots = useRef(createSnapshotCache<ViewSnapshot>());
@@ -192,6 +195,8 @@ export default function App() {
     const position = pendingPosition.current ?? reading.current;
     restoreReadingPosition(position); pendingPosition.current = null;
     reading.current = captureReadingPosition();
+    const resultsEl = resultsRef.current;
+    prevResultsDocTop.current = resultsEl ? resultsEl.getBoundingClientRect().top + window.scrollY : null;
   }, [state?.results, restoreTick, since, sort, siteFilter, domainOverrides]);
 
   useEffect(() => { if (!preferences.recentQueries) setRecentQueries([]); }, [preferences.recentQueries]);
@@ -212,12 +217,20 @@ export default function App() {
     saveSnapshot(); setSince(nextSince); setSort(nextSort);
     pushSearchView(mode, newsRef.current, nextSince, nextSort);
   };
-  const onSiteAction = async (action: 'only' | 'exclude' | 'block' | 'boost', domain: string) => {
+  const domainOverridesRef = useRef(domainOverrides);
+  domainOverridesRef.current = domainOverrides;
+  const onSiteAction = useCallback(async (action: 'only' | 'exclude' | 'block' | 'boost', domain: string) => {
     if (action === 'only' || action === 'exclude') { setSiteFilter({ kind: action, domain }); return; }
     const undo = await host.domainPreference(action, domain);
-    setNotice({ text: t(action === 'block' ? 'ux.site.blocked' : 'ux.site.boosted', { domain }), undo, previous: domainOverrides[domain] });
+    setNotice({ text: t(action === 'block' ? 'ux.site.blocked' : 'ux.site.boosted', { domain }), undo, previous: domainOverridesRef.current[domain] });
     setDomainOverrides((current) => ({ ...current, [domain]: action }));
-  };
+  }, [host]);
+  const onSnippetExpandedChange = useCallback((key: string, expanded: boolean) => {
+    setExpandedSnippetKeys((keys) => expanded ? (keys.includes(key) ? keys : [...keys, key]) : keys.filter((item) => item !== key));
+  }, []);
+  const onSummarizeDefault = useCallback(() => summarize(), [summarize]);
+  const onSummarizeFresh = useCallback(() => summarize({ fresh: true }), [summarize]);
+  const onOpenWorker = useCallback((source: Parameters<typeof host.focusWorker>[0]) => host.focusWorker(source), [host]);
   useEffect(() => { if (notice?.undo) undoButton.current?.focus({ preventScroll: true }); }, [notice?.undo]);
   const undoSiteAction = async () => {
     if (!notice?.undo) return;
@@ -296,6 +309,45 @@ export default function App() {
   const citedUrls = useMemo(() => new Map(state?.citations.map((c) => [c.url, c.n]) ?? []), [state?.citations]);
   const quickAnswer = useMemo(() => state ? extractQuickAnswer(state) : null, [state?.mode, state?.summary, state?.summaryStatus, state?.citations]);
   const showOverview = !!state && preferences.summaryMode !== 'off' && modeHasOverview(state.mode);
+  const showRail = showOverview && (!quickAnswer || !!quickAnswer.remainder);
+
+  // On narrow viewports where `.rail` stacks above `.results`, compensate scroll position if the user has already scrolled
+  // into the results so async overview loading/streaming (and internal height changes like the Expand toggle) never pushes
+  // the result they are reading out of view.
+  const compensateStackedRail = useCallback(() => {
+    const rail = railRef.current;
+    const resultsEl = resultsRef.current;
+    if (!resultsEl) { prevResultsDocTop.current = null; return; }
+    const resultsRect = resultsEl.getBoundingClientRect();
+    const nextTop = resultsRect.top + window.scrollY;
+    const prevTop = prevResultsDocTop.current;
+    prevResultsDocTop.current = nextTop;
+    if (prevTop === null || !rail) return;
+    const delta = nextTop - prevTop;
+    if (Math.abs(delta) < 0.5 || window.scrollY <= 40) return;
+    const railRect = rail.getBoundingClientRect();
+    if (railRect.bottom <= resultsRect.top + 24) {
+      window.scrollBy({ top: delta, behavior: 'instant' });
+      prevResultsDocTop.current = resultsEl.getBoundingClientRect().top + window.scrollY;
+      reading.current = captureReadingPosition();
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    prevResultsDocTop.current = null;
+  }, [state?.query, state?.mode, restoreTick]);
+
+  useLayoutEffect(() => {
+    compensateStackedRail();
+  }, [compensateStackedRail, showRail, state?.summaryStatus, state?.summary, state?.summaryError, overviewExpanded]);
+
+  useEffect(() => {
+    const rail = railRef.current;
+    if (!rail || !showRail || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => compensateStackedRail());
+    observer.observe(rail);
+    return () => observer.disconnect();
+  }, [compensateStackedRail, showRail, state?.query, state?.mode]);
   // The papers the model named sit in their own block; the filters below apply to the rest.
   const landmarkResults = useMemo(() => (state?.mode === 'academic' ? pickLandmarks(visible, state.landmarks) : []), [state?.mode, state?.landmarks, visible]);
   const papers = useMemo(() => {
@@ -308,6 +360,15 @@ export default function App() {
   // In a general search, posts pulled in from Zhihu / Xiaohongshu / WeChat gather in one "各平台怎么说" block after the first few results.
   const { platform: platformPosts, rest: listed } = useMemo(() => (state?.mode === 'web' ? splitPlatforms(shown) : { platform: [], rest: shown }), [state?.mode, shown]);
   const searching = !!state && (state.stage !== 'done' || state.running.length > 0) && !state.fatal;
+  const retryCurrent = useCallback(() => {
+    if (!state) return;
+    go(state.query, state.mode, 'replace', { news: newsRef.current, since, sort });
+  }, [state, go, since, sort]);
+  const platformBetween = useMemo(
+    () => (platformPosts.length ? { after: 3, node: <PlatformStrip key="platforms" results={platformPosts} hoverCite={hoverCite} citedUrls={citedUrls} onOpenTab={changeMode} /> } : undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [platformPosts, hoverCite, citedUrls],
+  );
   const liveStatus = !state
     ? ''
     : state.fatal
@@ -373,33 +434,33 @@ export default function App() {
           <StatusLine
             state={state}
             visibleCount={shown.length + landmarkResults.length}
-            onStop={stop} onRetry={() => go(state.query, state.mode, 'replace', { news: newsOptions, since, sort })}
-            onOpenWorker={(source) => host.focusWorker(source)}
+            onStop={stop} onRetry={retryCurrent}
+            onOpenWorker={onOpenWorker}
           />
           <SuggestionLine moved={state.query === moved?.query && state.mode === moved?.mode ? moved : null} offer={moved ? null : suggestion?.kind === 'offer' ? suggestion.mode : null} onStayOnWeb={stayOnWeb} onSwitch={changeMode} />
-          {state.fatal && <FatalError message={state.fatal} onRetry={() => go(state.query, state.mode, 'replace', { news: newsOptions, since, sort })} />}
+          {state.fatal && <FatalError message={state.fatal} onRetry={retryCurrent} />}
 
-          <div className="body">
-            {showOverview && (
-              <div className="answer-area">
-              {quickAnswer && <>
-                <QuickAnswer answer={quickAnswer} citations={state.citations} onHoverCite={setHoverCite} />
-                {!quickAnswer.remainder && <Overview state={state} controlsOnly onHoverCite={setHoverCite} summaryMode={preferences.summaryMode} onRetry={() => summarize()} onRefresh={() => summarize({ fresh: true })} onStop={stopSummary} />}
-              </>}
-
-                {(!quickAnswer || quickAnswer.remainder) && <Overview key={`${state.query}|${state.mode}|${state.startedAt}`} state={state} text={quickAnswer?.remainder} onHoverCite={setHoverCite} expanded={overviewExpanded} onExpandedChange={setOverviewExpanded} summaryMode={preferences.summaryMode} onGenerate={() => summarize()} onRetry={() => summarize()} onRefresh={() => summarize({ fresh: true })} onStop={stopSummary} />}
+          {/* On wide screens (>=76rem), the overview sits in the sticky right `.rail` so `.results` never shift while it streams. */}
+          <div className={showRail ? 'body with-rail' : 'body'}>
+            {showRail && (
+              <div ref={railRef} className="rail">
+                <Overview key={`${state.query}|${state.mode}|${state.startedAt}`} state={state} text={quickAnswer?.remainder} onHoverCite={setHoverCite} expanded={overviewExpanded} onExpandedChange={setOverviewExpanded} summaryMode={preferences.summaryMode} onGenerate={onSummarizeDefault} onRetry={onSummarizeDefault} onRefresh={onSummarizeFresh} onStop={stopSummary} />
                 {state.mode === 'news' && state.summary && state.news?.summaryAt && (
                   <p className="overview-note">{t('newtab.news.summaryAt', { time: formatNewsDate(state.news.summaryAt) ?? state.news.summaryAt })}</p>
                 )}
                 {state.mode === 'news' && state.summaryStale && state.summaryStatus !== 'error' && (
                   <p className="overview-note news-stale" role="status">
                     {t('newtab.news.summaryStale')}
-                    <button type="button" onClick={() => summarize({ fresh: true })} disabled={summaryWorking(state)}>{t('ux.summary.refresh')}</button>
+                    <button type="button" onClick={onSummarizeFresh} disabled={summaryWorking(state)}>{t('ux.summary.refresh')}</button>
                   </p>
                 )}
               </div>
             )}
-            <div className="results">
+            <div ref={resultsRef} className="results">
+              {showOverview && quickAnswer && <>
+                <QuickAnswer answer={quickAnswer} citations={state.citations} onHoverCite={setHoverCite} />
+                {!quickAnswer.remainder && <Overview state={state} controlsOnly onHoverCite={setHoverCite} summaryMode={preferences.summaryMode} onRetry={onSummarizeDefault} onRefresh={onSummarizeFresh} onStop={stopSummary} />}
+              </>}
               {siteFilter && <div className="active-filter"><span>{t(siteFilter.kind === 'only' ? 'ux.site.only' : 'ux.site.exclude', { domain: siteFilter.domain })}</span><button type="button" onClick={() => setSiteFilter(null)}>{t('ux.site.clear')}</button></div>}
               {state.mode === 'academic' && state.plan && <PlanLine plan={state.plan} />}
           {state.mode === 'academic' && <Landmarks results={landmarkResults} citedUrls={citedUrls} />}
@@ -410,7 +471,7 @@ export default function App() {
 
               {shown.length === 0 && state.stage === 'searching' && !state.fatal && <ListSkeleton mode={state.mode} />}
               {shown.length === 0 && landmarkResults.length === 0 && state.stage !== 'searching' && !state.fatal && (
-                <EmptyState mode={state.mode} waitingForVerification={state.blocked.length > 0} state={state} hiddenCount={hidden.length} filtered={!!siteFilter || since !== undefined} onClearFilters={() => { setSiteFilter(null); changeAcademicFilters(undefined, 'relevance'); }} onRetry={() => go(state.query, state.mode, 'replace', { news: newsOptions, since, sort })} />
+                <EmptyState mode={state.mode} waitingForVerification={state.blocked.length > 0} state={state} hiddenCount={hidden.length} filtered={!!siteFilter || since !== undefined} onClearFilters={() => { setSiteFilter(null); changeAcademicFilters(undefined, 'relevance'); }} onRetry={retryCurrent} />
               )}
               {shown.length > 0 &&
                 (state.mode === 'images' ? (
@@ -420,11 +481,11 @@ export default function App() {
                 ) : (
                   <ResultList
                 results={listed} siteMenu onSiteAction={onSiteAction}
-                expandedSnippetKeys={expandedSnippetKeys} onSnippetExpandedChange={(key, expanded) => setExpandedSnippetKeys((keys) => expanded ? [...new Set([...keys, key])] : keys.filter((item) => item !== key))}
+                expandedSnippetKeys={expandedSnippetKeys} onSnippetExpandedChange={onSnippetExpandedChange}
                 mode={state.mode}
                 hoverCite={hoverCite}
                 citedUrls={citedUrls}
-                between={platformPosts.length ? { after: 3, node: <PlatformStrip key="platforms" results={platformPosts} hoverCite={hoverCite} citedUrls={citedUrls} onOpenTab={changeMode} /> } : undefined}
+                between={platformBetween}
               />
                 ))}
               {state.mode !== 'images' && <HiddenResults results={hidden} mode={state.mode} open={hiddenExpanded} onOpenChange={setHiddenExpanded} />}

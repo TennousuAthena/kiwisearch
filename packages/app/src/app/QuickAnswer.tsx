@@ -1,5 +1,5 @@
 import type { Citation } from '@kiwi-search/core';
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { t } from '../i18n';
 import { SparkleIcon } from '../lib/icons';
 import { renderSummary } from '../lib/markdown';
@@ -12,7 +12,7 @@ interface Props {
 }
 
 /** A short answer always belongs to the result column, including on wide screens. */
-export function QuickAnswer({ answer, citations, onHoverCite }: Props) {
+export const QuickAnswer = memo(function QuickAnswer({ answer, citations, onHoverCite }: Props) {
   const html = useMemo(() => renderSummary(answer.detail, citations), [answer.detail, citations]);
   const highlight = (target: EventTarget) => {
     const n = (target as HTMLElement).closest('a.cite')?.getAttribute('data-n');
@@ -32,4 +32,4 @@ export function QuickAnswer({ answer, citations, onHoverCite }: Props) {
       />
     </section>
   );
-}
+});

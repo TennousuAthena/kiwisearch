@@ -199,6 +199,9 @@
 .sk-lines .sk { height: 0.75rem; }
 
 .md { font-size: 0.875rem; line-height: 1.75; overflow-wrap: anywhere; text-wrap: pretty; }
+.md-block > :first-child { margin-top: 0; }
+.md-block > :last-child { margin-bottom: 0; }
+.md-block + .md-block { margin-top: 0.75rem; }
 .md > :first-child { margin-top: 0; }
 .md > :last-child { margin-bottom: 0; }
 .md h1, .md h2, .md h3, .md h4 { margin: 1.1em 0 0.4em; font-weight: 600; line-height: 1.4; text-wrap: balance; }
@@ -220,9 +223,17 @@
 .md th, .md td { padding: 0.25rem 1rem; border-bottom: 1px solid var(--border); text-align: left; }
 .md th { color: var(--fg-3); font-weight: 600; }
 .md hr { margin: 1em 0; border: 0; border-top: 1px solid var(--border); }
-.md.streaming > :last-child::after { content: ''; display: inline-block; width: 2px; height: 1.05em; margin-left: 0.25rem; vertical-align: text-bottom; background: var(--accent); animation: blink 1s steps(1) infinite; }
+.md.streaming > :not(.md-block):not(ul):not(ol):last-child::after,
+.md.streaming > .md-block:last-child > :not(ul):not(ol):last-child::after,
+.md.streaming > .md-block:last-child > ul:last-child > li:last-child::after,
+.md.streaming > .md-block:last-child > ol:last-child > li:last-child::after { content: ''; display: inline-block; width: 2px; height: 1.05em; margin-left: 0.25rem; vertical-align: text-bottom; background: var(--accent); animation: blink 1s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .md.streaming > :last-child::after { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .md.streaming > :not(.md-block):not(ul):not(ol):last-child::after,
+  .md.streaming > .md-block:last-child > :not(ul):not(ol):last-child::after,
+  .md.streaming > .md-block:last-child > ul:last-child > li:last-child::after,
+  .md.streaming > .md-block:last-child > ol:last-child > li:last-child::after { animation: none; }
+}
 a.cite {
   display: inline-block;
   min-width: 1.4em;

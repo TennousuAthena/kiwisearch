@@ -23,8 +23,8 @@ describe('summary from existing evidence', () => {
       mode: 'web', onEvent: (event) => events.push(event), onSnapshot: (results) => snapshots.push(structuredClone(results)),
     });
     expect(first.summary).toBe('Answer [1]'); expect(first.citations).toEqual([{ n: 1, url: hit('a').url, title: 'a' }]);
-    // The overview model is asked through the hedged stream, with the configured wait and the plain (thinking) request.
-    expect(mocks.stream.mock.calls[0][3]).toEqual({ signal: undefined, hedgeAfterMs: DEFAULT_CONFIG.summary.hedgeMs });
+    // The overview model is asked through the hedged stream, with the configured wait and thinking disabled by default.
+    expect(mocks.stream.mock.calls[0][3]).toEqual({ signal: undefined, hedgeAfterMs: DEFAULT_CONFIG.summary.hedgeMs, thinking: 'off' });
     expect(events.map((e) => e.type)).toEqual(['summary_start', 'summary_delta', 'summary_delta', 'summary_done']);
     expect(snapshots.at(-1)?.[0].content).toBe('Checked page body');
     expect(env.runBrowserEngine).not.toHaveBeenCalled(); expect(env.fetch).not.toHaveBeenCalled();

@@ -185,4 +185,14 @@ describe('actual worker lifecycle (mock browser; native saved groups require E2E
     expect(await search()).toBe(id);
     expect(api.windows.create).toHaveBeenCalledTimes(1);
   });
+
+  it('coalesces state validation across a concurrent multi-engine launch burst', async () => {
+    await Promise.all([search('google'), search('bing'), search('duckduckgo'), search('bravesearch')]);
+    api.windows.get.mockClear();
+    api.tabs.get.mockClear();
+    vi.advanceTimersByTime(2000);
+    await Promise.all([search('google'), search('bing'), search('duckduckgo'), search('bravesearch')]);
+    // Full window validation runs once for the burst instead of once per engine per lock.
+    expect(api.windows.get).toHaveBeenCalledTimes(1);
+  });
 });

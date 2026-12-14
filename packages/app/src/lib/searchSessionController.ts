@@ -23,13 +23,42 @@ export function createSearchSessionController(deps: {
   connect: (name: 'search' | 'summary') => SessionPort;
   prompt: typeof promptWithBuiltinModel;
   onChange: (state: SearchState | null) => void;
+  /** Optional frame scheduler to coalesce rapid `summary_delta` chunks into smooth UI frames. Omit for synchronous updates in tests. */
+  scheduleFrame?: (flush: () => void) => () => void;
 }) {
   let state: SearchState | null = null;
   let main: Lane | null = null;
   let summary: Lane | null = null;
+  // Buffered streaming deltas coalesced per animation frame to avoid O(tokens) React re-renders.
+  let pendingDelta: { lane: Lane; phase?: SummaryPhase; text: string } | null = null;
+  let cancelFrame: (() => void) | null = null;
   const set = (next: SearchState | null) => { state = next; deps.onChange(next); };
   const change = (fn: (s: SearchState) => SearchState) => { if (state) set(fn(state)); };
   const current = (lane: Lane) => !lane.closed && (lane.kind === 'search' ? main === lane : summary === lane);
+  const clearPendingDelta = () => {
+    cancelFrame?.();
+    cancelFrame = null;
+    pendingDelta = null;
+  };
+  const flushPendingDelta = () => {
+    const queued = pendingDelta;
+    clearPendingDelta();
+    if (!queued || !current(queued.lane) || !queued.lane.acceptSummary || !queued.text) return;
+    change((s) => reduce(s, { type: 'summary_delta', text: queued.text, ...(queued.phase ? { phase: queued.phase } : {}) }));
+  };
+  const enqueueDelta = (lane: Lane, text: string, phase?: SummaryPhase) => {
+    if (!deps.scheduleFrame) {
+      change((s) => reduce(s, { type: 'summary_delta', text, ...(phase ? { phase } : {}) }));
+      return;
+    }
+    if (pendingDelta && (pendingDelta.lane !== lane || pendingDelta.phase !== phase)) flushPendingDelta();
+    if (pendingDelta) {
+      pendingDelta.text += text;
+    } else {
+      pendingDelta = { lane, phase, text };
+      cancelFrame = deps.scheduleFrame(flushPendingDelta);
+    }
+  };
   const abortBuiltin = (lane: Lane) => {
     lane.builtin?.abort(); lane.builtin = undefined;
     if (lane.builtinTimer) clearTimeout(lane.builtinTimer);
@@ -37,12 +66,13 @@ export function createSearchSessionController(deps: {
   };
   const close = (lane: Lane | null) => {
     if (!lane) return;
+    if (pendingDelta?.lane === lane) clearPendingDelta();
     lane.closed = true;
     if (lane.timer) clearInterval(lane.timer);
     abortBuiltin(lane);
     try { lane.port.disconnect(); } catch { /* Already disconnected. */ }
   };
-  const teardown = () => { close(main); close(summary); main = null; summary = null; };
+  const teardown = () => { clearPendingDelta(); close(main); close(summary); main = null; summary = null; };
   const settle = (lane: Lane) => {
     if (!current(lane)) return;
     const waitingForSummary = lane.acceptSummary && !!state && summaryWorking(state);
@@ -52,12 +82,15 @@ export function createSearchSessionController(deps: {
   };
   const disconnected = (lane: Lane) => {
     if (!current(lane)) return;
+    flushPendingDelta();
     const expected = !lane.done || lane.deferred.size > 0 || (lane.acceptSummary && !!state && summaryWorking(state));
     close(lane);
     if (!expected) return;
     if (lane.kind === 'summary') change((s) => ({ ...s, summaryStatus: 'error', summaryError: t('newtab.session.summaryInterrupted') }));
-    else if (state?.summaryUpdate && lane.done && lane.deferred.size === 0) change((s) => reduce(s, { type: 'summary_error', error: t('newtab.session.summaryInterrupted'), phase: 'final' }));
-    else {
+    else if (state && lane.done && lane.deferred.size === 0 && summaryWorking(state)) {
+      const phase: SummaryPhase | undefined = state.summaryUpdate ? 'final' : state.summaryPhase === 'preliminary' || state.summaryPhase === 'final' ? state.summaryPhase : undefined;
+      change((s) => reduce(s, { type: 'summary_error', error: t('newtab.session.summaryInterrupted'), ...(phase ? { phase } : {}) }));
+    } else {
       close(summary); summary = null;
       change((s) => endSession(s, 'interrupted', t('newtab.session.interrupted')));
     }
@@ -71,6 +104,7 @@ export function createSearchSessionController(deps: {
       if (lane.builtinTimer) clearTimeout(lane.builtinTimer);
       lane.builtinTimer = setTimeout(() => {
         if (!valid()) return;
+        flushPendingDelta();
         abortBuiltin(lane);
         change((s) => reduce(s, { type: 'summary_error', error: t('newtab.session.builtinModelTimeout'), phase }));
         settle(lane);
@@ -80,11 +114,17 @@ export function createSearchSessionController(deps: {
     void deps.prompt(messages, (delta) => {
       if (!valid()) return;
       armTimeout();
-      change((s) => reduce(s, { type: 'summary_delta', text: delta, phase }));
+      enqueueDelta(lane, delta, phase);
     }, controller.signal).then(() => {
-      if (valid()) change((s) => reduce(s, { type: 'summary_done', text: '', phase }));
+      if (valid()) {
+        flushPendingDelta();
+        change((s) => reduce(s, { type: 'summary_done', text: '', phase }));
+      }
     }).catch((error: unknown) => {
-      if (valid()) change((s) => reduce(s, { type: 'summary_error', error: t('newtab.session.builtinModelFailed', { detail: error instanceof Error ? error.message : String(error) }), phase }));
+      if (valid()) {
+        flushPendingDelta();
+        change((s) => reduce(s, { type: 'summary_error', error: t('newtab.session.builtinModelFailed', { detail: error instanceof Error ? error.message : String(error) }), phase }));
+      }
     }).finally(() => {
       if (lane.builtin === controller) { abortBuiltin(lane); settle(lane); }
     });
@@ -103,12 +143,14 @@ export function createSearchSessionController(deps: {
       if (msg.type === 'readiness') { change((s) => ({ ...s, readiness: { enabled: msg.enabled, ready: msg.ready } })); return; }
       if (msg.type === 'summary-snapshot') {
         if (!lane.acceptSummary) return;
+        flushPendingDelta();
         // The final overview's evidence waits with it until it replaces the early one on screen.
         change((s) => s.summaryUpdate ? { ...s, summaryUpdate: { ...s.summaryUpdate, results: structuredClone(msg.results), summaryAt: msg.summaryAt } }
           : { ...s, summaryResults: structuredClone(msg.results), summaryAt: msg.summaryAt, news: s.news ? { ...s.news, summaryAt: msg.summaryAt } : s.news });
         return;
       }
       if (msg.type === 'fatal') {
+        flushPendingDelta();
         if (kind === 'summary') change((s) => ({ ...s, summaryStatus: 'error', summaryError: msg.error }));
         else { close(summary); summary = null; change((s) => ({ ...endSession(s, 'interrupted'), fatal: msg.error })); }
         close(lane); return;
@@ -117,6 +159,11 @@ export function createSearchSessionController(deps: {
       const event = msg.event;
       if (event.type.startsWith('summary_') && !lane.acceptSummary) return;
       if (kind === 'summary' && !event.type.startsWith('summary_')) return;
+      if (event.type === 'summary_delta') {
+        enqueueDelta(lane, event.text, event.phase);
+        return;
+      }
+      if (pendingDelta) flushPendingDelta();
       if (event.type === 'source_blocked') lane.deferred.add(event.source);
       if (event.type === 'late_results' || event.type === 'source_error') lane.deferred.delete(event.source);
       change((s) => {
@@ -141,6 +188,7 @@ export function createSearchSessionController(deps: {
     return lane;
   };
   const stopSummary = () => {
+    flushPendingDelta();
     if (main) {
       main.acceptSummary = false; abortBuiltin(main);
       try { main.port.postMessage({ type: 'stop-summary' }); } catch { disconnected(main); }

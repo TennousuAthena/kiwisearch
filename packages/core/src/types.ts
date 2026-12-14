@@ -449,6 +449,8 @@ export interface FusionConfig {
      * first (`chatStreamHedged`). 0 turns it off. Never for a model on this machine.
      */
     hedgeMs: number;
+    /** Ask the overview model not to spend hidden reasoning tokens before answering (`off` by default for low latency). */
+    thinking?: 'off' | 'default';
     /** An early overview from the first results, while the rest arrive (only where the caller sets a soft deadline: the search page). */
     early: {
       enabled: boolean;
@@ -482,6 +484,18 @@ export interface SourceCache {
   set(key: string, hits: SearchHit[], ttlMs?: number): void;
 }
 
+/** Generic bounded TTL cache used for page contents, decision verdicts and AI overviews. */
+export interface ValueCache<V = unknown> {
+  get(key: string): V | undefined;
+  set(key: string, value: V, ttlMs?: number): void;
+}
+
+export interface CachedSummary {
+  summary: string;
+  citations: Citation[];
+  summaryAt: string;
+}
+
 /** Why a page can't be read: a verification the user has to solve, or a login wall (the browser isn't signed in to the site). */
 export type BlockReason = 'captcha' | 'login';
 
@@ -505,6 +519,12 @@ export interface Env {
   redirectTarget?: RedirectTarget;
   runBrowserEngine?: (engine: BrowserEngine, query: string, opts: BrowserRunOptions) => Promise<SearchHit[]>;
   cache?: SourceCache;
+  /** Short-lived cache for extracted page text, keyed by URL and fetcher settings. */
+  contentCache?: ValueCache<string>;
+  /** Short-lived cache for decision-model judgments, injection checks and intent verdicts. */
+  decisionCache?: ValueCache<unknown>;
+  /** Short-lived cache for completed AI overviews (bypassed on explicit refresh). */
+  summaryCache?: ValueCache<CachedSummary>;
   /** The browser's first language as a BCP 47 tag (`zh-CN`, `en-GB`), for the overview's `browser` setting. Core has no browser to ask. */
   browserLanguage?: string;
   /** Wording for the few sentences core writes for the user, in the caller's interface language; see `CoreMessages`. What is left out falls back to Chinese. */
@@ -631,6 +651,13 @@ export interface RunOptions {
    * Unset waits for every source (what MCP callers want).
    */
   softDeadlineMs?: number;
+  /**
+   * Emit `done` and unblock late sources as soon as search results and judging finish, letting the overview stream
+   * independently in the background before the returned promise resolves.
+   */
+  detachSummary?: boolean;
+  /** Shorten the remaining soft-deadline wait once enough fast sources have already responded. Defaults to true when `softDeadlineMs >= 2000`. */
+  adaptiveDeadline?: boolean;
   summarize?: boolean;
   /** The UI can stop only the overview while sources continue. MCP callers need not supply this. */
   summarySignal?: AbortSignal;

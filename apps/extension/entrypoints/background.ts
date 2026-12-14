@@ -1,4 +1,4 @@
-import { createSourceCache, llmUsable, runSearch, summarizeSnapshot, usableSources, withGatewayHeaders, type Env, type SourceId } from '@kiwi-search/core';
+import { createSourceCache, createValueCache, llmUsable, runSearch, summarizeSnapshot, usableSources, withGatewayHeaders, type CachedSummary, type Env, type FusionConfig, type SourceId } from '@kiwi-search/core';
 import { browser } from 'wxt/browser';
 import { ensureBridge } from '@/lib/bridge';
 import { handleBlocklistMessage, loadBlocklistRules, refreshDueBlocklists } from '@/lib/blocklistService';
@@ -55,8 +55,14 @@ export default defineBackground(() => {
       });
   };
 
-  // Shared by the search interface and the MCP bridge, so repeat queries skip the rate-limited engines.
+  // Shared by the search interface and the MCP bridge, so repeat queries skip rate-limited engines, page fetches, decision calls and redundant AI overviews.
   const cache = createSourceCache();
+  const contentCache = createValueCache<string>(10 * 60_000, 120, Date.now, (value) => value);
+  const decisionCache = createValueCache<unknown>(10 * 60_000, 600);
+  const summaryCache = createValueCache<CachedSummary>(10 * 60_000, 80);
+  // Cached merged config in SW memory; invalidated immediately on any local config write.
+  let cachedConfig: FusionConfig | null = null;
+  const getConfig = async (): Promise<FusionConfig> => cachedConfig ?? (cachedConfig = await loadConfig());
   // Google's result links are wrapped (`/goto?url=…`); this reads where one leads without waiting for the page. Absent where the browser has no webRequest.
   const redirectTarget = browser.webRequest?.onBeforeRedirect
     ? createRedirectTarget({ onBeforeRedirect: browser.webRequest.onBeforeRedirect as unknown as RedirectEvents, fetch: (input, init) => fetch(input, init) })
@@ -67,6 +73,9 @@ export default defineBackground(() => {
     redirectTarget,
     runBrowserEngine,
     cache,
+    contentCache,
+    decisionCache,
+    summaryCache,
     loadBlocklists: loadBlocklistRules,
     // The AI overview is written in the browser's language unless the settings say otherwise. Read at each search, so a changed browser language counts at once.
     browserLanguage: browserLanguage(),
@@ -279,7 +288,7 @@ export default defineBackground(() => {
         ctrl?.abort();
         const current = (ctrl = new AbortController());
         try {
-          const config = await loadConfig();
+          const config = await getConfig();
           if (current.signal.aborted) return;
           if (config.summary.provider !== 'chrome-builtin' && !llmUsable(config.llm)) {
             post({ type: 'fatal', error: t('newtab.session.summaryUnavailable') }); return;
@@ -288,7 +297,7 @@ export default defineBackground(() => {
             post({ type: 'fatal', error: t('newtab.session.summaryNoEvidence') }); return;
           }
           await summarizeSnapshot(request.query, request.results, config, makeEnv(), {
-            mode: request.mode, news: request.news, reuse: request.reuse, summaryAt: request.summaryAt, signal: current.signal,
+            mode: request.mode, news: request.news, reuse: request.reuse, skipCache: !request.reuse, summaryAt: request.summaryAt, signal: current.signal,
             onEvent: (event) => { if (!current.signal.aborted) post({ type: 'event', event }); },
             onSnapshot: (results, summaryAt) => { if (!current.signal.aborted) post({ type: 'summary-snapshot', results, summaryAt }); },
           });
@@ -315,7 +324,7 @@ export default defineBackground(() => {
         if (searchFinished && deferredSources.size === 0) resolveDeferred();
       };
       try {
-        const config = await loadConfig();
+        const config = await getConfig();
         if (current.signal.aborted) return;
         const sources = usableSources(config, true, req.mode ?? 'web').filter((source) => source.modes.includes(req.mode ?? 'web') && (!req.sources || req.sources.includes(source.id)));
         post({ type: 'readiness', enabled: sources.filter((source) => source.reason !== 'disabled').length, ready: sources.filter((source) => !source.reason).length });
@@ -329,6 +338,7 @@ export default defineBackground(() => {
           summarySignal: overview.signal,
           onSummarySnapshot: (results, summaryAt) => { if (!current.signal.aborted) post({ type: 'summary-snapshot', results, summaryAt }); },
           softDeadlineMs: UI_SOFT_DEADLINE_MS,
+          detachSummary: !!req.phases,
           signal: current.signal,
           onEvent: (event) => {
             recordSourceStatus(event);
@@ -380,6 +390,7 @@ export default defineBackground(() => {
         try { port.postMessage({ name: 'prefs', data: changed }); } catch { webPushPorts.delete(port); }
       }
     }
+    if (area === 'local' && 'config' in changes) cachedConfig = null;
     if (changes.bridge) void ensureBridge(makeEnv);
     if (area === 'local' && subscriptionsChanged(changes.config)) refreshSubscribedLists();
   });

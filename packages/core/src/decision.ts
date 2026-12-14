@@ -185,15 +185,15 @@ export function toSystemOneResponse(reply: Record<string, unknown>, questions: D
 
 /**
  * One chat completion asked for JSON. A provider that doesn't know `response_format` answers 400 or 422: the same request is
- * then sent without it, since the prompt asks for JSON anyway.
+ * then sent without it, since the prompt asks for JSON anyway. Always asks reasoning models not to think before answering.
  */
 export async function chatForJson(env: Env, settings: LlmSettings, messages: ChatMessage[], signal: AbortSignal): Promise<Record<string, unknown>> {
   let text: string;
   try {
-    text = await chat(env.fetch, settings, messages, { signal, json: true });
+    text = await chat(env.fetch, settings, messages, { signal, json: true, thinking: 'off' });
   } catch (e) {
     if (!(e instanceof HttpError) || ![400, 422].includes(e.status) || signal.aborted) throw e;
-    text = await chat(env.fetch, settings, messages, { signal });
+    text = await chat(env.fetch, settings, messages, { signal, thinking: 'off' });
   }
   const parsed = parseJsonObject(text);
   if (!parsed) throw new Error(coreMessages(env).decisionNotJson);

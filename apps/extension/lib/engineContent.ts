@@ -3,9 +3,9 @@ import { browser } from 'wxt/browser';
 import { BROWSER_ENGINES } from '@kiwi-search/core';
 
 /** Coalesce bursts of DOM changes into one check. */
-const CHECK_DEBOUNCE_MS = 120;
+const CHECK_DEBOUNCE_MS = 50;
 /** With fewer results than asked for, wait this long after the last DOM change before taking what is there. */
-const SETTLE_MS = 600;
+const SETTLE_MS = 350;
 const PAGE_TIMEOUT_MS = 12000;
 const BLOCKED_TIMEOUT_MS = 120000;
 
@@ -66,10 +66,13 @@ export async function runEngineContent({ early = false }: { early?: boolean } = 
       return;
     }
     // The site refused the request outright: nothing to solve, so fail now instead of waiting for results that will not come.
-    if (engine.refusedPattern && engine.refusedPattern.test(document.body?.innerText ?? '')) {
-      stop();
-      void browser.runtime.sendMessage({ type: 'kiwi:refused', requestId, text: (document.body?.innerText ?? '').replace(/\s+/g, ' ').slice(0, 160) });
-      return;
+    if (engine.refusedPattern) {
+      const bodyText = document.body?.innerText ?? '';
+      if (engine.refusedPattern.test(bodyText)) {
+        stop();
+        void browser.runtime.sendMessage({ type: 'kiwi:refused', requestId, text: bodyText.replace(/\s+/g, ' ').slice(0, 160) });
+        return;
+      }
     }
     // The ready selector is a cheap test; only run the full extraction once results are rendering.
     if (!document.querySelector(engine.readySelector)) return;

@@ -30,9 +30,12 @@ button.src-marks { border: 0; background: transparent; color: inherit; font: inh
 .result-meta-actions { display: flex; align-items: center; gap: 0.5rem; }
 .result-meta-actions > :first-child { min-width: 0; flex: 1; }
 .overview.overview-ux { min-width: 0; }
+.overview.overview-loading { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin: 0.75rem 0 1.25rem; padding: 0.75rem 1.25rem; border-radius: var(--radius-lg); }
+.overview-loading-label { display: inline-flex; align-items: center; gap: 0.5rem; min-width: 0; color: var(--fg-2); font-size: 0.875rem; }
+.overview-loading-label svg { flex: none; color: var(--accent); }
+.overview.overview-compact { padding: 1rem 1.5rem; }
 .overview.overview-tools-only { margin: -1.25rem 0 2.25rem; padding: 0; border: 0; background: transparent; }
 .overview-ux .overview-viewport { position: relative; max-height: 12rem; overflow: auto; scrollbar-gutter: stable; overscroll-behavior: contain; }
-.overview-ux .overview-viewport.busy { height: 12rem; }
 .overview-ux .overview-viewport.expanded { max-height: none; height: auto; }
 .overview-ux .overview-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.25rem; min-height: 2.25rem; margin-top: 0.75rem; }
 .overview-ux .overview-controls .overview-toggle { display: inline-flex; }
@@ -47,8 +50,8 @@ button.src-marks { border: 0; background: transparent; color: inherit; font: inh
 .images .preview-bar .icon-btn { min-width: 2.75rem; min-height: 2.75rem; }
 @media (min-width: 76rem) {
   .rail .overview-ux .overview-viewport { max-height: min(28rem, 60vh); }
-  .rail .overview-ux .overview-viewport.busy { height: min(28rem, 60vh); }
   .rail .overview-ux .overview-viewport.expanded { max-height: none; height: auto; }
+  .rail .overview.overview-loading { margin: 0; }
 }
 @media (pointer: coarse) {
   .result-ux-button, .result-site-trigger, button.src-marks { min-width: 2.75rem; min-height: 2.75rem; }

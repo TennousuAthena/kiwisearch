@@ -99,11 +99,12 @@ export const DEFAULT_CONFIG: FusionConfig = {
   rerank: { provider: 'none', candidates: 30 },
   llm: { baseUrl: 'https://api.deepseek.com/v1', apiKey: '', model: 'deepseek-flash' },
   // The overview is written in the browser's language; `auto` follows the language of each query instead.
-  // The early overview: from the first 3 sources with text or after 3 s, checked by the decision model at 5 s (see `earlyOverview.ts`).
+  // The early overview starts as soon as 2 text sources (or 1s with 1 source) arrive, with no artificial delay before checking.
   summary: {
-    enabled: true, provider: 'api', maxSources: 8, contentFetcher: 'direct', maxCharsPerSource: 3000, language: 'browser', languageCustom: '',
-    hedgeMs: 3000,
-    early: { enabled: true, minSources: 3, waitMs: 3000, decideMs: 5000, keepThreshold: 0.7, thinking: 'off' },
+    enabled: true, provider: 'api', maxSources: 6, contentFetcher: 'direct', maxCharsPerSource: 1600, language: 'browser', languageCustom: '',
+    hedgeMs: 1800,
+    thinking: 'off',
+    early: { enabled: true, minSources: 2, waitMs: 1000, decideMs: 0, keepThreshold: 0.7, thinking: 'off' },
   },
 };
 
