@@ -14,6 +14,7 @@ export * from './wikipedia';
 export * from './academicLanguage';
 export * from './news';
 export * from './judge';
+export * from './knowledge';
 export * from './intent';
 export * from './content';
 export * from './summarize';

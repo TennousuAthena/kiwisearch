@@ -14,9 +14,11 @@ import { formatNewsDate, parseNewsOptions } from '../lib/news';
 import { extractQuickAnswer } from '../lib/quickAnswer';
 import { filterSince, hasCjk, modeHasOverview, modeLabel, parseMode, pickLandmarks, sinceYears, sortPapers, splitPlatforms, splitResults, type PaperSort } from '../lib/results';
 import { decideSuggestion, type SuggestionAction } from '../lib/suggestion';
+import { useMediaQuery, WIDE_RAIL_QUERY } from '../lib/useMediaQuery';
 import { useSearchSession } from '../lib/useSearchSession';
 import { Landmarks, PlanLine } from './AcademicPlan';
 import { ImageResults } from './ImageResults';
+import { KnowledgeCard } from './KnowledgeCard';
 import { ModeTabs } from './ModeTabs';
 import { NewsToolbar } from './NewsToolbar';
 import { PlatformStrip } from './PlatformStrip';
@@ -307,9 +309,15 @@ export default function App() {
   const { visible: allVisible, hidden } = useMemo(() => splitResults(effectiveResults), [effectiveResults]);
   const visible = useMemo(() => siteFilter ? allVisible.filter((row) => domainMatches(resultHost(row.url), siteFilter.domain) === (siteFilter.kind === 'only')) : allVisible, [allVisible, siteFilter]);
   const citedUrls = useMemo(() => new Map(state?.citations.map((c) => [c.url, c.n]) ?? []), [state?.citations]);
-  const quickAnswer = useMemo(() => state ? extractQuickAnswer(state) : null, [state?.mode, state?.summary, state?.summaryStatus, state?.citations]);
+  // With a right-hand column, everything the model writes goes there. A quick answer inserted above the first result would push the
+  // results down just as the reader starts on them, so it is only split off where the column stacks above the results anyway.
+  const wide = useMediaQuery(WIDE_RAIL_QUERY);
+  const quickAnswer = useMemo(() => state && !wide ? extractQuickAnswer(state) : null, [wide, state?.mode, state?.summary, state?.summaryStatus, state?.citations]);
   const showOverview = !!state && preferences.summaryMode !== 'off' && modeHasOverview(state.mode);
-  const showRail = showOverview && (!quickAnswer || !!quickAnswer.remainder);
+  // The column holds everything the model writes; while there is nothing to show it renders nothing and `.rail:empty` hides it.
+  // The entity card has no model behind it, so it shows with the overview off too.
+  const showCard = !!state?.knowledge && state.mode === 'web';
+  const showRail = showOverview || showCard;
 
   // On narrow viewports where `.rail` stacks above `.results`, compensate scroll position if the user has already scrolled
   // into the results so async overview loading/streaming (and internal height changes like the Expand toggle) never pushes
@@ -339,7 +347,7 @@ export default function App() {
 
   useLayoutEffect(() => {
     compensateStackedRail();
-  }, [compensateStackedRail, showRail, state?.summaryStatus, state?.summary, state?.summaryError, overviewExpanded]);
+  }, [compensateStackedRail, showRail, state?.knowledge, state?.summaryStatus, state?.summary, state?.summaryError, overviewExpanded]);
 
   useEffect(() => {
     const rail = railRef.current;
@@ -369,7 +377,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [platformPosts, hoverCite, citedUrls],
   );
-  const liveStatus = !state
+  const baseLiveStatus = !state
     ? ''
     : state.fatal
       ? t('newtab.app.liveFailed', { error: state.fatal })
@@ -380,6 +388,11 @@ export default function App() {
           : !searching
         ? t('newtab.app.liveDone', { mode: modeLabel(state.mode), count: visible.length })
         : t('newtab.app.liveSearching');
+  // The overview draws nothing before its first words; this is the only place the wait is announced, and only to assistive technology.
+  const overviewWait = state && showOverview && !state.summary && (state.summaryStatus === 'loading' || state.summaryStatus === 'starting')
+    ? state.summaryStatus === 'starting' ? t('newtab.overview.starting') : t('newtab.overview.loading', { count: state.citations.length })
+    : '';
+  const liveStatus = overviewWait ? `${baseLiveStatus} ${overviewWait}`.trim() : baseLiveStatus;
 
   return (
     <div className={`page${idle ? ' idle' : ''}${state ? ` mode-${state.mode}` : ''}`} onClickCapture={(event) => {
@@ -440,11 +453,16 @@ export default function App() {
           <SuggestionLine moved={state.query === moved?.query && state.mode === moved?.mode ? moved : null} offer={moved ? null : suggestion?.kind === 'offer' ? suggestion.mode : null} onStayOnWeb={stayOnWeb} onSwitch={changeMode} />
           {state.fatal && <FatalError message={state.fatal} onRetry={retryCurrent} />}
 
-          {/* On wide screens (>=76rem), the overview sits in the sticky right `.rail` so `.results` never shift while it streams. */}
+          {/* On wide screens (>=80rem), the overview sits in the sticky right `.rail` so `.results` never shift while it streams. */}
           <div className={showRail ? 'body with-rail' : 'body'}>
             {showRail && (
               <div ref={railRef} className="rail">
-                <Overview key={`${state.query}|${state.mode}|${state.startedAt}`} state={state} text={quickAnswer?.remainder} onHoverCite={setHoverCite} expanded={overviewExpanded} onExpandedChange={setOverviewExpanded} summaryMode={preferences.summaryMode} onGenerate={onSummarizeDefault} onRetry={onSummarizeDefault} onRefresh={onSummarizeFresh} onStop={stopSummary} />
+                {showCard && <KnowledgeCard key={state.knowledge!.title} card={state.knowledge!} />}
+                {/* Where the column stacks above the results, the quick answer leads it, ahead of what is left of the overview. */}
+                {showOverview && quickAnswer && <QuickAnswer answer={quickAnswer} citations={state.citations} onHoverCite={setHoverCite} />}
+                {showOverview && (quickAnswer && !quickAnswer.remainder
+                  ? <Overview state={state} controlsOnly onHoverCite={setHoverCite} summaryMode={preferences.summaryMode} onRetry={onSummarizeDefault} onRefresh={onSummarizeFresh} onStop={stopSummary} />
+                  : <Overview key={`${state.query}|${state.mode}|${state.startedAt}`} state={state} text={quickAnswer?.remainder} onHoverCite={setHoverCite} expanded={overviewExpanded} onExpandedChange={setOverviewExpanded} summaryMode={preferences.summaryMode} onGenerate={onSummarizeDefault} onRetry={onSummarizeDefault} onRefresh={onSummarizeFresh} onStop={stopSummary} />)}
                 {state.mode === 'news' && state.summary && state.news?.summaryAt && (
                   <p className="overview-note">{t('newtab.news.summaryAt', { time: formatNewsDate(state.news.summaryAt) ?? state.news.summaryAt })}</p>
                 )}
@@ -457,10 +475,6 @@ export default function App() {
               </div>
             )}
             <div ref={resultsRef} className="results">
-              {showOverview && quickAnswer && <>
-                <QuickAnswer answer={quickAnswer} citations={state.citations} onHoverCite={setHoverCite} />
-                {!quickAnswer.remainder && <Overview state={state} controlsOnly onHoverCite={setHoverCite} summaryMode={preferences.summaryMode} onRetry={onSummarizeDefault} onRefresh={onSummarizeFresh} onStop={stopSummary} />}
-              </>}
               {siteFilter && <div className="active-filter"><span>{t(siteFilter.kind === 'only' ? 'ux.site.only' : 'ux.site.exclude', { domain: siteFilter.domain })}</span><button type="button" onClick={() => setSiteFilter(null)}>{t('ux.site.clear')}</button></div>}
               {state.mode === 'academic' && state.plan && <PlanLine plan={state.plan} />}
           {state.mode === 'academic' && <Landmarks results={landmarkResults} citedUrls={citedUrls} />}

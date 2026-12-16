@@ -10,7 +10,7 @@ const PAGE_TIMEOUT_MS = 12000;
 const BLOCKED_TIMEOUT_MS = 120000;
 
 type Handshake =
-  | { type: 'kiwi:worker!'; engine: SourceId; requestId: string; count: number; mode: SearchMode }
+  | { type: 'kiwi:worker!'; engine: SourceId; requestId: string; count: number; mode: SearchMode; knowledge?: boolean }
   | { type: 'kiwi:not-worker' }
   | undefined;
 
@@ -19,6 +19,7 @@ export async function runEngineContent({ early = false }: { early?: boolean } = 
   const handshake = (await browser.runtime.sendMessage({ type: 'kiwi:worker?' })) as Handshake;
   if (!handshake || handshake.type !== 'kiwi:worker!') return;
   const { engine: engineId, requestId, count, mode } = handshake;
+  const wantsKnowledge = handshake.knowledge === true;
   const engine = BROWSER_ENGINES[engineId as keyof typeof BROWSER_ENGINES];
   if (!engine) return;
 
@@ -41,7 +42,12 @@ export async function runEngineContent({ early = false }: { early?: boolean } = 
   const finish = (hits: Omit<SearchHit, 'source'>[]) => {
     if (finished) return;
     stop();
-    void browser.runtime.sendMessage({ type: 'kiwi:extracted', requestId, hits });
+    // The engine's entity card, read from the same page the results came from, only when the search asked for it (cards switched on, web search).
+    let knowledge: unknown;
+    if (wantsKnowledge) {
+      try { knowledge = engine.extractKnowledge?.(document, location.href) ?? undefined; } catch { /* A card that cannot be read is no card. */ }
+    }
+    void browser.runtime.sendMessage({ type: 'kiwi:extracted', requestId, hits, ...(knowledge ? { knowledge } : {}) });
   };
 
   function scheduleCheck() {

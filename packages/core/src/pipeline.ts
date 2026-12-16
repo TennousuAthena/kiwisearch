@@ -8,7 +8,8 @@ import { applyRerank, fuse, mergeLateHits } from './fusion';
 import { errorMessage, withTimeout } from './http';
 import { judgeIntent } from './intent';
 import { applyNewsOptions, normalizeNewsOptions } from './news';
-import { applyDomainRules, applyJudgments, judgeEnabled, judgeResults, MIN_VISIBLE } from './judge';
+import { applyDomainRules, applyJudgments, isUrlBlocked, judgeEnabled, judgeResults, MIN_VISIBLE } from './judge';
+import { buildCard } from './knowledge';
 import { hideUnresolvedLinks } from './links';
 import { llmUsable } from './llm';
 import { rerank } from './rerank';
@@ -16,7 +17,7 @@ import { SOURCES } from './sources';
 import { checkedContents, rememberSummary, selectEvidence, summarizeSnapshot, type SummaryOutcomeStatus } from './summarySnapshot';
 import { modeHasText } from './types';
 import { foldWikipediaEditions, wikipediaFoldEnabled, wikipediaTarget } from './wikipedia';
-import type { AcademicPlan, BlockReason, Citation, Env, FusedResult, FusionConfig, Judgment, NewsSearchInfo, PipelineEvent, PipelineResult, RunOptions, SearchHit, SourceId, VerifiedLandmark } from './types';
+import type { AcademicPlan, BlockReason, Citation, Env, FusedResult, FusionConfig, Judgment, KnowledgeCandidate, KnowledgeCard, NewsSearchInfo, PipelineEvent, PipelineResult, RunOptions, SearchHit, SourceId, VerifiedLandmark } from './types';
 
 /** How long a browser source may sit behind other requests for its engine before it counts as stuck. */
 const QUEUE_WAIT_MS = 60_000;
@@ -134,6 +135,23 @@ export async function runSearch(
   const tidy = (list: FusedResult[]): FusedResult[] => hideUnresolvedLinks(orderNews(
     applyDomainRules(fusionOptions?.urlOnly ? list : foldWikipediaEditions(applyAcademicLanguage(list, paperLanguage), wikipedia, weights), config.judge, lists),
   ), MIN_VISIBLE);
+  // The entity card of a general search: each browser engine that rendered one hands it over with its results; the first that matches the
+  // query fixes the entity, later ones add to it (`knowledge.ts`). The card never holds up the results: it is an event of its own.
+  const wantKnowledge = mode === 'web' && config.knowledge.enabled;
+  // The card is rebuilt from every card that has arrived, so one in the query's language that comes late replaces one that came first.
+  let knowledgeCard: KnowledgeCard | undefined;
+  const knowledgeCandidates: KnowledgeCandidate[] = [];
+  const takeKnowledge = (candidate: KnowledgeCandidate) => {
+    void listsReady.then(() => {
+      if (signal?.aborted) return;
+      knowledgeCandidates.push(candidate);
+      const next = buildCard(query, knowledgeCandidates, (url) => isUrlBlocked(url, config.judge, lists));
+      if (next && JSON.stringify(next) !== JSON.stringify(knowledgeCard)) {
+        knowledgeCard = next;
+        emit({ type: 'knowledge', card: next });
+      }
+    });
+  };
   let currentResults: FusedResult[] = [];
   let resolveDone!: () => void;
   const done = new Promise<void>((resolve) => {
@@ -168,7 +186,11 @@ export async function runSearch(
     const sourceNews = sourceMode === 'news' ? news : undefined;
     const cacheKey = `${sourceMode}${sourceLanguage ? `:${sourceLanguage}` : ''}${sourceNews ? `:${sourceNews.range}:${sourceNews.sort}` : ''}|${id}|${count}|${query.toLowerCase()}`;
     const cached = opts.refresh ? undefined : env.cache?.get(cacheKey);
+    // Only a general search's browser engines read a card; `null` in the cache means the page was read and had none.
+    const readsKnowledge = wantKnowledge && sourceMode === 'web' && !!source.requiresBrowser;
     if (cached) {
+      const known = readsKnowledge ? env.knowledgeCache?.get(cacheKey) : undefined;
+      if (known) takeKnowledge({ ...known, source: id });
       return {
         id,
         started,
@@ -219,6 +241,7 @@ export async function runSearch(
 
     const task = (async (): Promise<SourceOutcome> => {
       try {
+        let card: Omit<KnowledgeCandidate, 'source'> | undefined;
         const hits = await source.search(query, {
           env,
           settings: config.sources[id]!,
@@ -230,8 +253,12 @@ export async function runSearch(
           onBlocked,
           onStart,
           renderer: config.renderer,
+          ...(readsKnowledge ? { onKnowledge: (read) => { card = read; takeKnowledge({ ...read, source: id }); } } : {}),
         });
-        if (hits.length) env.cache?.set(cacheKey, hits, sourceNews ? 60_000 : undefined);
+        if (hits.length) {
+          env.cache?.set(cacheKey, hits, sourceNews ? 60_000 : undefined);
+          if (readsKnowledge) env.knowledgeCache?.set(cacheKey, card ?? null);
+        }
         return { kind: 'done', hits, ms: Date.now() - started };
       } catch (e) {
         const error = controller.signal.aborted && !signal?.aborted ? errorMessage(controller.signal.reason) : errorMessage(e);
@@ -627,7 +654,7 @@ export async function runSearch(
 
   const visible = results.filter((r) => !r.hidden);
   const limited = opts.limit ? [...visible.slice(0, opts.limit), ...results.filter((r) => r.hidden)] : results;
-  const result: PipelineResult = { query, mode, results: limited, citations: [], sourceStats, ...(newsInfo ? { news: newsInfo } : {}), ...(academicPlan ? { plan: academicPlan, landmarks } : {}) };
+  const result: PipelineResult = { query, mode, results: limited, citations: [], sourceStats, ...(newsInfo ? { news: newsInfo } : {}), ...(academicPlan ? { plan: academicPlan, landmarks } : {}), ...(knowledgeCard ? { knowledge: knowledgeCard } : {}) };
 
   let doneEmitted = false;
   const emitDoneOnce = () => {

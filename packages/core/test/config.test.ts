@@ -155,6 +155,57 @@ describe('config migration 2 -> 3', () => {
   });
 });
 
+describe('config migration 7 -> 8', () => {
+  const oldDefaults = {
+    maxSources: 8, maxCharsPerSource: 3000, hedgeMs: 3000,
+    early: { enabled: true, minSources: 3, waitMs: 3000, decideMs: 5000, keepThreshold: 0.7, thinking: 'off' },
+  };
+
+  it('gives a config that saved the old overview defaults the faster ones', () => {
+    const config = mergeConfig(DEFAULT_CONFIG, migrateConfig({ version: 7, summary: oldDefaults }));
+    expect(config.summary.hedgeMs).toBe(DEFAULT_CONFIG.summary.hedgeMs);
+    expect(config.summary.maxCharsPerSource).toBe(DEFAULT_CONFIG.summary.maxCharsPerSource);
+    expect(config.summary.early).toEqual(DEFAULT_CONFIG.summary.early);
+  });
+
+  it('leaves the source count alone, because the options page lets people set it', () => {
+    const config = mergeConfig(DEFAULT_CONFIG, migrateConfig({ version: 7, summary: oldDefaults }));
+    expect(config.summary.maxSources).toBe(8);
+  });
+
+  it('keeps any value that is not the old default', () => {
+    const config = mergeConfig(DEFAULT_CONFIG, migrateConfig({
+      version: 7,
+      summary: { hedgeMs: 5000, maxCharsPerSource: 2400, early: { enabled: false, minSources: 4, waitMs: 2000, decideMs: 5000, keepThreshold: 0.9 } },
+    }));
+    expect(config.summary.hedgeMs).toBe(5000);
+    expect(config.summary.maxCharsPerSource).toBe(2400);
+    expect(config.summary.early).toMatchObject({ enabled: false, minSources: 4, waitMs: 2000, decideMs: 0, keepThreshold: 0.9 });
+  });
+
+  it('does not touch a config that is already current, or one without a summary section', () => {
+    const current = migrateConfig({ version: CONFIG_VERSION, summary: oldDefaults });
+    expect(current?.summary).toEqual(oldDefaults);
+    const none = migrateConfig({ version: 7, judge: { blockedDomains: ['a.com'] } });
+    expect(none?.summary).toBeUndefined();
+    expect(none?.judge?.blockedDomains).toEqual(['a.com']);
+  });
+
+  it('upgrades a config from several versions back in one pass', () => {
+    const config = mergeConfig(DEFAULT_CONFIG, migrateConfig({ version: 5, summary: oldDefaults }));
+    expect(config.version).toBe(CONFIG_VERSION);
+    expect(config.summary.early.waitMs).toBe(1000);
+  });
+});
+
+describe('the knowledge card setting', () => {
+  it('is on for a config stored before it existed, and a stored choice is kept', () => {
+    expect(mergeConfig(DEFAULT_CONFIG, migrateConfig({ version: 7, judge: { blockedDomains: ['a.com'] } })).knowledge).toEqual({ enabled: true });
+    expect(mergeConfig(DEFAULT_CONFIG, migrateConfig({ version: CONFIG_VERSION, knowledge: { enabled: false } })).knowledge.enabled).toBe(false);
+    expect(DEFAULT_CONFIG.knowledge.enabled).toBe(true);
+  });
+});
+
 describe('usableSources', () => {
   const config = structuredClone(DEFAULT_CONFIG);
   const reason = (id: string, mode?: Parameters<typeof usableSources>[2], hasBrowser = true) =>

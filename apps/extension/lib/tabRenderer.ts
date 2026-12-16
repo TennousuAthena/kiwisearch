@@ -1,4 +1,4 @@
-import type { BlockReason, BrowserEngine, BrowserRunOptions, SearchHit, SearchMode, SourceId } from '@kiwi-search/core';
+import type { BlockReason, BrowserEngine, BrowserRunOptions, KnowledgeCandidate, SearchHit, SearchMode, SourceId } from '@kiwi-search/core';
 import type { Browser } from 'wxt/browser';
 import { browser } from 'wxt/browser';
 import { t } from '@kiwi-search/app/i18n';
@@ -15,6 +15,8 @@ interface PendingRequest {
   resolve: (hits: SearchHit[]) => void;
   reject: (error: Error) => void;
   onBlocked: (message: string, reason?: BlockReason) => void;
+  /** Set when the search wants the engine page's entity card; the content script is told so and reads it with the results. */
+  onKnowledge?: BrowserRunOptions['onKnowledge'];
   restoreWindowId?: number;
   focusedForCaptcha: boolean;
   /** The content script in the worker tab has said hello: the page loaded and is one the engine reads. */
@@ -272,6 +274,7 @@ export function runBrowserEngine(engine: BrowserEngine, query: string, opts: Bro
         resolve,
         reject,
         onBlocked: opts.onBlocked,
+        ...(opts.onKnowledge ? { onKnowledge: opts.onKnowledge } : {}),
         focusedForCaptcha: false,
         cleanup: () => {
           opts.signal.removeEventListener('abort', onAbort);
@@ -295,16 +298,16 @@ export function runBrowserEngine(engine: BrowserEngine, query: string, opts: Bro
 
 export function workerForTab(
   tabId: number | undefined,
-): { engine: SourceId; requestId: string; count: number; mode: SearchMode } | null {
+): { engine: SourceId; requestId: string; count: number; mode: SearchMode; knowledge: boolean } | null {
   if (tabId === undefined) return null;
   const request = pendingByTab.get(tabId);
   return request
-    ? { ...workerIdentity(request.engine.id, request.requestId), count: request.count, mode: request.mode }
+    ? { ...workerIdentity(request.engine.id, request.requestId), count: request.count, mode: request.mode, knowledge: !!request.onKnowledge && !!request.engine.extractKnowledge }
     : null;
 }
 
 export async function handleWorkerMessage(message: unknown, sender: Browser.runtime.MessageSender): Promise<unknown> {
-  const msg = message as { type?: string; requestId?: string; source?: string; reason?: BlockReason; text?: string; hits?: Omit<SearchHit, 'source'>[] };
+  const msg = message as { type?: string; requestId?: string; source?: string; reason?: BlockReason; text?: string; hits?: Omit<SearchHit, 'source'>[]; knowledge?: unknown };
   const tabId = sender.tab?.id;
   if (msg?.type === 'kiwi:worker?' && tabId !== undefined) {
     const waiting = pendingByTab.get(tabId);
@@ -342,6 +345,11 @@ export async function handleWorkerMessage(message: unknown, sender: Browser.runt
       pendingByTab.delete(tabId);
       request.cleanup();
       const hits = (msg.hits ?? []).map((hit, index) => ({ ...hit, source: request.engine.id, rank: index + 1 })) as SearchHit[];
+      // The page's entity card goes first, so it is known before the results are. A card that is not what a reader makes never reaches the pipeline.
+      const card = msg.knowledge as Omit<KnowledgeCandidate, 'source'> | undefined;
+      if (request.onKnowledge && card && typeof card.title === 'string' && Array.isArray(card.facts) && typeof card.pageUrl === 'string') {
+        try { request.onKnowledge(card); } catch { /* The card is an extra; the results go on. */ }
+      }
       request.resolve(hits);
       if (request.focusedForCaptcha) void restoreAfterCaptcha(request);
     }

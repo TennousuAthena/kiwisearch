@@ -3,6 +3,7 @@ import { normalizeUrl } from '../url';
 import { absoluteHttpUrl, cleanText } from './shared';
 import { normalizeNewsOptions, parseNewsTime } from '../news';
 import { newsThumbnail } from './news';
+import { googleKnowledge } from './knowledge';
 
 const GOOGLE_HOST = /(^|\.)google\.(?:com|[a-z]{2,3}|co\.[a-z]{2}|com\.[a-z]{2,3})$/i;
 const MAX_REDIRECT_CONCURRENCY = 5;
@@ -113,6 +114,7 @@ export const google: BrowserEngine = {
   readySelector: '#search a h3, #rso a h3, #search a [role="heading"][aria-level="3"]',
   blockedSelector: '#captcha-form, form[action*="sorry"], [id*="captcha"], iframe[src*="recaptcha"]',
   isBlockedUrl: (url) => /\/sorry(?:\/|$)|recaptcha/i.test(new URL(url).pathname + new URL(url).search),
+  extractKnowledge: googleKnowledge,
   extract(doc, pageUrl, mode, now = new Date()) {
     if (mode === 'news') return extractNews(doc, pageUrl, now);
     const scope = doc.querySelector('#search') ?? doc.querySelector('#rso') ?? doc;

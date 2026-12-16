@@ -1,5 +1,6 @@
 import type { BrowserEngine } from '../types';
 import { absoluteHttpUrl, cleanText } from './shared';
+import { baiduKnowledge } from './knowledge';
 
 export const baidu: BrowserEngine = {
   id: 'baidu',
@@ -10,6 +11,7 @@ export const baidu: BrowserEngine = {
   readySelector: '#content_left .result, #content_left .c-container',
   blockedSelector: 'form[action*="wappass"], #passport-login-pop, .passMod_dialog',
   isBlockedUrl: (url) => /(^|\.)wappass\.baidu\.com$|(^|\.)passport\.baidu\.com$/i.test(new URL(url).hostname),
+  extractKnowledge: baiduKnowledge,
   extract(doc, pageUrl) {
     const hits: ReturnType<BrowserEngine['extract']> = [];
     for (const item of doc.querySelectorAll('#content_left .result, #content_left .c-container')) {

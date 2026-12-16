@@ -71,6 +71,11 @@ export function AdvancedSection({ config, bridge, onChange, onBridge, onWeight, 
         </div>
 
         <div className="adv-block">
+          <h3>{t('options.advanced.knowledgeTitle')}</h3>
+          <SwitchRow checked={config.knowledge.enabled} onChange={(enabled) => onChange((c) => ({ ...c, knowledge: { ...c.knowledge, enabled } }))} title={t('options.advanced.knowledgeEnabled')} />
+        </div>
+
+        <div className="adv-block">
           <h3>{t('options.advanced.decisionParamsTitle')}</h3>
           <div className="field-grid">
             <NumberField label={t('options.advanced.candidates')} value={config.judge.candidates} min={5} max={50} onChange={(candidates) => setJudge({ candidates })} />

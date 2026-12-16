@@ -1,4 +1,4 @@
-import { createSourceCache, createValueCache, llmUsable, runSearch, summarizeSnapshot, usableSources, withGatewayHeaders, type CachedSummary, type Env, type FusionConfig, type SourceId } from '@kiwi-search/core';
+import { createSourceCache, createValueCache, llmUsable, runSearch, summarizeSnapshot, usableSources, withGatewayHeaders, type CachedSummary, type Env, type FusionConfig, type KnowledgeCandidate, type SourceId } from '@kiwi-search/core';
 import { browser } from 'wxt/browser';
 import { ensureBridge } from '@/lib/bridge';
 import { handleBlocklistMessage, loadBlocklistRules, refreshDueBlocklists } from '@/lib/blocklistService';
@@ -60,6 +60,8 @@ export default defineBackground(() => {
   const contentCache = createValueCache<string>(10 * 60_000, 120, Date.now, (value) => value);
   const decisionCache = createValueCache<unknown>(10 * 60_000, 600);
   const summaryCache = createValueCache<CachedSummary>(10 * 60_000, 80);
+  // The entity card an engine's page showed, next to the source cache that holds its results (same 5 minutes); `null`: the page had none.
+  const knowledgeCache = createValueCache<Omit<KnowledgeCandidate, 'source'> | null>(5 * 60_000, 200);
   // Cached merged config in SW memory; invalidated immediately on any local config write.
   let cachedConfig: FusionConfig | null = null;
   const getConfig = async (): Promise<FusionConfig> => cachedConfig ?? (cachedConfig = await loadConfig());
@@ -76,6 +78,7 @@ export default defineBackground(() => {
     contentCache,
     decisionCache,
     summaryCache,
+    knowledgeCache,
     loadBlocklists: loadBlocklistRules,
     // The AI overview is written in the browser's language unless the settings say otherwise. Read at each search, so a changed browser language counts at once.
     browserLanguage: browserLanguage(),

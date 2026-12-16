@@ -8,7 +8,7 @@ import { httpOrigin } from './url';
  * Bump when a stored config has to be rewritten. New fields don't need it: `mergeConfig`
  * fills them from DEFAULT_CONFIG. Add the rewrite to MIGRATIONS under the version it upgrades from.
  */
-export const CONFIG_VERSION = 7;
+export const CONFIG_VERSION = 8;
 
 export const DEFAULT_CONFIG: FusionConfig = {
   version: CONFIG_VERSION,
@@ -100,6 +100,8 @@ export const DEFAULT_CONFIG: FusionConfig = {
   llm: { baseUrl: 'https://api.deepseek.com/v1', apiKey: '', model: 'deepseek-flash' },
   // The overview is written in the browser's language; `auto` follows the language of each query instead.
   // The early overview starts as soon as 2 text sources (or 1s with 1 source) arrive, with no artificial delay before checking.
+  // Read from the pages the engines render for the search anyway; no request of its own. New field: `mergeConfig` fills it in for stored configs.
+  knowledge: { enabled: true },
   summary: {
     enabled: true, provider: 'api', maxSources: 6, contentFetcher: 'direct', maxCharsPerSource: 1600, language: 'browser', languageCustom: '',
     hedgeMs: 1800,
@@ -157,6 +159,25 @@ const MIGRATIONS: Record<number, Migration> = {
     };
     return { ...stored, llm: upgrade(stored.llm as Partial<LlmSettings> | undefined), judge: { ...judge, llm: upgrade(judge?.llm) } };
   },
+  // The overview's latency settings were tightened on 2026-12-14, but the options page had saved the old defaults into every stored
+  // config, so the faster start never reached anyone who had saved settings. A value that still equals the old default gets the new
+  // one; any other value was chosen and stays. `summary.maxSources` is left alone: the options page lets people set it.
+  7: (stored) => {
+    const summary = stored.summary as (Record<string, unknown> & { early?: Record<string, unknown> }) | undefined;
+    if (!summary) return stored;
+    const faster = (section: Record<string, unknown>, changes: Record<string, [was: number, now: number]>) => {
+      const next = { ...section };
+      for (const [key, [was, now]] of Object.entries(changes)) if (next[key] === was) next[key] = now;
+      return next;
+    };
+    return {
+      ...stored,
+      summary: {
+        ...faster(summary, { hedgeMs: [3000, 1800], maxCharsPerSource: [3000, 1600] }),
+        ...(summary.early ? { early: faster(summary.early, { minSources: [3, 2], waitMs: [3000, 1000], decideMs: [5000, 0] }) } : {}),
+      },
+    };
+  },
 };
 
 function renameTypesafe(stored: Record<string, unknown>): Record<string, unknown> {
@@ -194,6 +215,7 @@ export function mergeConfig(base: FusionConfig, patch: DeepPartial<FusionConfig>
     rerank: { ...base.rerank, ...stripUndefined(patch.rerank) },
     renderer: { ...base.renderer, ...stripUndefined(patch.renderer) },
     llm: { ...base.llm, ...stripUndefined(patch.llm) },
+    knowledge: { ...base.knowledge, ...stripUndefined(patch.knowledge) },
     summary: { ...base.summary, ...stripUndefined(patch.summary), early: { ...base.summary.early, ...stripUndefined(patch.summary?.early) } },
     version: CONFIG_VERSION,
   } as FusionConfig;

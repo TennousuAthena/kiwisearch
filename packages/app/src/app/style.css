@@ -7,8 +7,13 @@
   --col-left: calc(var(--pad) + var(--brand-w) + var(--gap));
   --col-w: 42rem;
   --rail-gap: 3rem;
-  --rail-min: 22rem;
+  --rail-min: 20rem;
   --rail-max: 30rem;
+  /* The widest the content gets: left margin + results + gap + the right column at its widest + right margin. On a screen wider than
+     this the whole page (top bar, tabs, results, column) moves in by the same margin on both sides, so it is centred and the search box
+     still lines up with the results. `100%` is the width of the element that uses `--edge` (they all span the page). */
+  --page-max: calc(var(--col-left) + var(--col-w) + var(--rail-gap) + var(--rail-max) + var(--pad));
+  --edge: max(0px, calc((100% - var(--page-max)) / 2));
   min-height: 100vh;
 }
 
@@ -19,7 +24,7 @@
 @media (prefers-reduced-motion: reduce) { .progress::after { width: 100%; opacity: 0.35; animation: none; } }
 
 /* Top bar */
-.topbar { display: flex; align-items: center; gap: var(--gap); padding: 2rem var(--pad) 0.25rem; }
+.topbar { display: flex; align-items: center; gap: var(--gap); padding: 2rem calc(var(--pad) + var(--edge)) 0.25rem; }
 .brand { flex: none; width: var(--brand-w); line-height: 1; }
 .brand a { color: var(--accent); font-size: 1.5rem; font-weight: 700; letter-spacing: -0.03em; text-decoration: none; }
 .settings { margin-left: auto; }
@@ -58,7 +63,7 @@
 .searchbox-submit { color: var(--accent); }
 
 /* Search type tabs */
-.tabs { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.75rem; padding: 0 var(--pad) 0 var(--col-left); border-bottom: 1px solid var(--border); }
+.tabs { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.75rem; padding: 0 calc(var(--pad) + var(--edge)) 0 calc(var(--col-left) + var(--edge)); border-bottom: 1px solid var(--border); }
 .tab {
   position: relative;
   display: inline-flex;
@@ -92,11 +97,11 @@
 
 /* Result column. The results and the AI overview are the two children of .body: stacked (overview first) on a narrow page,
    side by side from the media query below (the overview then sits in the right-hand column and stays in view while scrolling). */
-.content { padding: 0.75rem var(--pad) 6rem var(--col-left); }
+.content { padding: 0.75rem calc(var(--pad) + var(--edge)) 6rem calc(var(--col-left) + var(--edge)); }
 .content > * { max-width: var(--col-w); }
 .content > .body { max-width: none; }
 .results { min-width: 0; max-width: var(--col-w); }
-.rail { max-width: var(--col-w); }
+.rail { display: flex; flex-direction: column; gap: 1rem; max-width: var(--col-w); }
 .rail:empty { display: none; }
 .status { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1.5rem; min-height: 1.5rem; margin-top: 0.25rem; color: var(--fg-3); font-size: 0.875rem; }
 .status-action { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0; border: 0; background: none; font-size: inherit; text-decoration: underline; text-underline-offset: 0.2em; }
@@ -192,8 +197,6 @@
 
 .overview-note, .overview-hint { color: var(--fg-3); font-size: 0.875rem; }
 .overview-hint { margin: 0.75rem 0 0; font-size: 0.875rem; }
-.overview-body.folded { position: relative; max-height: var(--fold); overflow: hidden; }
-.overview-body.folded::after { content: ''; position: absolute; inset: auto 0 0; height: 3.5rem; border-bottom: 1px solid var(--border); pointer-events: none; }
 .overview .alert { padding: 1.25rem 1.25rem; }
 .sk-lines { display: grid; gap: 1rem; margin-top: 1.25rem; }
 .sk-lines .sk { height: 0.75rem; }
@@ -254,7 +257,7 @@ a.cite {
 a.cite:hover { background: var(--accent-solid); color: var(--on-accent); }
 
 /* Images: justified rows, preview docked on the right */
-.mode-images .content, .mode-xiaohongshu .content { padding-left: var(--pad); }
+.mode-images .content, .mode-xiaohongshu .content { padding-left: calc(var(--pad) + var(--edge)); }
 .mode-images .content > *, .mode-xiaohongshu .content > *, .mode-images .results, .mode-xiaohongshu .results { max-width: none; }
 .images { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; margin-top: 1.25rem; }
 .images.with-preview { grid-template-columns: minmax(0, 1fr) 26rem; }
@@ -295,16 +298,15 @@ a.cite:hover { background: var(--accent-solid); color: var(--on-accent); }
 .sk-title { height: 1.25rem; margin: 1rem 0; }
 .sk-line { height: 0.75rem; margin-top: 0.75rem; }
 
-/* Room for the right-hand column: 8.5rem (aligned with the search box) + 42rem results + 2rem gap + 22rem overview + 1.5rem margin = 76rem. */
-@media (min-width: 76rem) {
+/* Room for the right-hand column: 10rem (the search box's left edge) + 42rem results + 3rem gap + 20rem column at its narrowest + 2.25rem margin = 77.25rem,
+   and a classic scrollbar takes about 1rem of the width a media query counts. Below this the column stacks above the results. */
+@media (min-width: 80rem) {
   .body.with-rail { display: grid; grid-template-columns: var(--col-w) minmax(var(--rail-min), var(--rail-max)); column-gap: var(--rail-gap); align-items: start; }
   .body.with-rail > .results { grid-column: 1; grid-row: 1; }
-  .rail { grid-column: 2; grid-row: 1; position: sticky; top: 1rem; max-width: none; padding-top: 1.25rem; }
-  /* Taller than the window: the card scrolls inside itself, so its end is never stuck below the fold. */
-  .rail .overview { max-height: calc(100vh - 2rem); margin: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--border-ctl) transparent; }
-  /* The fold exists to keep the overview short above the results; in the column there is room for all of it. */
-  .rail .overview-body.folded { max-height: none; overflow: visible; }
-  .rail .overview-body.folded::after, .rail .overview-toggle { display: none; }
+  .rail { grid-column: 2; grid-row: 1; position: sticky; top: 1rem; display: flex; flex-direction: column; gap: 1rem; max-width: none; margin-top: 1.25rem; }
+  /* Taller than the window (the entity card and the overview together): the column scrolls as a whole, so its end is never stuck below the fold. */
+  .rail { max-height: calc(100vh - 2rem); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--border-ctl) transparent; }
+  .rail .overview { margin: 0; }
 }
 
 @media (max-width: 1000px) {

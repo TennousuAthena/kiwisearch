@@ -1,5 +1,6 @@
 import type { BrowserEngine } from '../types';
 import { absoluteHttpUrl, cleanText } from './shared';
+import { duckduckgoKnowledge } from './knowledge';
 
 function resultUrl(href: string, pageUrl: string): string | null {
   const absolute = absoluteHttpUrl(href, pageUrl);
@@ -31,6 +32,7 @@ export const duckduckgo: BrowserEngine = {
   readySelector: 'article[data-testid="result"], [data-testid="results"]',
   blockedSelector: '[data-testid="anomaly-modal"], form[action*="anomaly"], #challenge-form',
   isBlockedUrl: (url) => /\/anomaly(?:\.js)?(?:\/|$)/i.test(new URL(url).pathname),
+  extractKnowledge: duckduckgoKnowledge,
   extract(doc, pageUrl) {
     const hits: ReturnType<BrowserEngine['extract']> = [];
     for (const item of doc.querySelectorAll('article[data-testid="result"], .result')) {

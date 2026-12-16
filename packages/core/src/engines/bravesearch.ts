@@ -2,6 +2,7 @@ import type { BrowserEngine } from '../types';
 import { absoluteHttpUrl, cleanText } from './shared';
 import { parseNewsTime } from '../news';
 import { newsThumbnail } from './news';
+import { braveKnowledge } from './knowledge';
 
 /**
  * Brave Search's own results page, read in the user's browser like Google's: the keyless counterpart of the `brave` API source
@@ -21,6 +22,7 @@ export const bravesearch: BrowserEngine = {
   matches: ['*://search.brave.com/search*', '*://search.brave.com/news*'],
   readySelector: '.snippet[data-type="web"], .snippet[data-type="news"]',
   blockedSelector: '.captcha-wrapper, canvas.captcha-image-canvas',
+  extractKnowledge: braveKnowledge,
   extract(doc, pageUrl, mode, now = new Date()) {
     const hits: ReturnType<BrowserEngine['extract']> = [];
     const seen = new Set<string>();

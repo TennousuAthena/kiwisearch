@@ -289,6 +289,14 @@ function matchesDomain(result: FusedResult, domains: string[]): boolean {
   return domains.some((domain) => host === domain || host.endsWith(`.${domain}`));
 }
 
+/** Whether the user's block rules (their own domains and the lists) hide this address. For what is shown without being a search result, such as the link on an entity card. */
+export function isUrlBlocked(url: string, judge: FusionConfig['judge'], lists?: Blocklist): boolean {
+  const host = hostOf(url).toLowerCase().replace(/^www\./, '');
+  if (!host) return true;
+  if (normalizedDomains(judge.blockedDomains).some((domain) => host === domain || host.endsWith(`.${domain}`))) return true;
+  return !!lists && lists.match(url, host) !== undefined;
+}
+
 function byScore(a: FusedResult, b: FusedResult): number {
   return b.score - a.score;
 }

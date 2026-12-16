@@ -196,3 +196,49 @@ describe('actual worker lifecycle (mock browser; native saved groups require E2E
     expect(api.windows.get).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('the engine page\'s entity card', () => {
+  const card = { title: 'Ada Lovelace', facts: [{ label: 'Born', value: '1815' }], pageUrl: 'https://example.org/search' };
+  const readable = (id: SourceId): BrowserEngine => ({ ...engine(id), extractKnowledge: () => null });
+  const start = async (eng: BrowserEngine, onKnowledge?: BrowserRunOptions['onKnowledge']) => {
+    const result = renderer.runBrowserEngine(eng, 'query', { ...options(), ...(onKnowledge ? { onKnowledge } : {}) } as BrowserRunOptions);
+    await flush();
+    const tab = [...world.tabs.values()].find((t) => renderer.workerForTab(t.id)?.engine === eng.id)!;
+    return { result, tab };
+  };
+  const extracted = (tab: { id: number }, extra: object) => renderer.handleWorkerMessage(
+    { type: 'kiwi:extracted', requestId: renderer.workerForTab(tab.id)!.requestId, hits: [], ...extra }, { tab: world.tabs.get(tab.id) } as Parameters<Renderer['handleWorkerMessage']>[1]);
+
+  it('tells the content script to read it only when the search wants it and the engine can', async () => {
+    const wanted = await start(readable('google'), vi.fn());
+    expect(renderer.workerForTab(wanted.tab.id)).toMatchObject({ knowledge: true });
+    await extracted(wanted.tab, {}); await wanted.result;
+    const noReader = await start(engine('bing'), vi.fn());
+    expect(renderer.workerForTab(noReader.tab.id)).toMatchObject({ knowledge: false });
+    await extracted(noReader.tab, {}); await noReader.result;
+    const notAsked = await start(readable('duckduckgo'));
+    expect(renderer.workerForTab(notAsked.tab.id)).toMatchObject({ knowledge: false });
+    await extracted(notAsked.tab, {}); await notAsked.result;
+  });
+
+  it('hands the card on before the results are returned', async () => {
+    const order: string[] = [];
+    const run = await start(readable('google'), () => order.push('card'));
+    void run.result.then(() => order.push('results'));
+    await extracted(run.tab, { knowledge: card });
+    await run.result;
+    await flush();
+    expect(order).toEqual(['card', 'results']);
+  });
+
+  it('ignores what is not a card, and does not let a failing receiver lose the results', async () => {
+    const onKnowledge = vi.fn();
+    const bad = await start(readable('google'), onKnowledge);
+    await extracted(bad.tab, { knowledge: { title: 5, facts: 'x' } });
+    await bad.result;
+    expect(onKnowledge).not.toHaveBeenCalled();
+    const throwing = await start(readable('google'), () => { throw new Error('receiver failed'); });
+    await extracted(throwing.tab, { knowledge: card });
+    await expect(throwing.result).resolves.toEqual([]);
+  });
+});

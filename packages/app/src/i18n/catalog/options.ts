@@ -257,6 +257,8 @@ export const options = {
   'options.advanced.workerIdle': '工作标签闲置多久后回收（分钟）',
   'options.advanced.focusTitle': '需要人机验证时自动弹出验证窗口',
   'options.advanced.weightsTitle': '来源权重',
+  'options.advanced.knowledgeTitle': '资料卡',
+  'options.advanced.knowledgeEnabled': '在右栏显示搜索引擎页面上的资料卡',
   'options.advanced.wikipediaTitle': '维基百科的语言版本',
   'options.advanced.wikipediaFoldTitle': '同一词条只保留浏览器语言的版本',
   'options.advanced.decisionParamsTitle': '决策模型参数',

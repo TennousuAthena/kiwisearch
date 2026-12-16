@@ -92,19 +92,8 @@ export const Overview = memo(function Overview({ state, text, summaryMarkdown, h
     return <p className="overview-hint">{tr('newtab.overview.configureHint', { tags: { link: (label) => <OptionsLink>{label}</OptionsLink> } })}</p>;
   }
 
-  // Quiet single-row bar while preparing evidence/waiting for the first token so results stay unobstructed.
-  if (preparingOnly) {
-    return (
-      <section className="overview overview-ux overview-loading" aria-labelledby={`${id}-title`} role="status">
-        <span id={`${id}-title`} className="overview-loading-label">
-          <SparkleIcon />
-          <span>{status === 'starting' ? t('newtab.overview.starting') : t('newtab.overview.loading', { count: state.citations.length })}</span>
-          <span className="spinner" aria-hidden="true" />
-        </span>
-        {onStop && <button type="button" className="result-ux-button" onClick={onStop}>{t('resultUx.overview.stop')}</button>}
-      </section>
-    );
-  }
+  // Nothing is drawn until the first words arrive: no bar, no spinner, no empty card. The page announces the wait to screen readers.
+  if (preparingOnly) return null;
 
   const highlight = (target: EventTarget) => {
     const n = (target as HTMLElement).closest('a.cite')?.getAttribute('data-n');

@@ -414,6 +414,10 @@ export interface FusionConfig {
     /** Stop waiting for the verdict after this long and search the general sources only. */
     timeoutMs: number;
   };
+  /** The entity card of a general search: read from the pages the engines already render. Off means nothing is read or shown. */
+  knowledge: {
+    enabled: boolean;
+  };
   /** Smart academic search: the user's own language model reads the query and names the papers it is probably after. Needs a usable `llm`. */
   academic: {
     smart: boolean;
@@ -511,6 +515,11 @@ export interface BrowserRunOptions {
   onStart: () => void;
   /** Renderer settings from the same config snapshot as the rest of the search. */
   renderer: FusionConfig['renderer'];
+  /**
+   * Set only when the caller wants the knowledge card the engine's page shows (web search, cards switched on). The renderer reads it from the
+   * same page as the results, with the engine's `extractKnowledge`, and calls this at most once, before it returns the results.
+   */
+  onKnowledge?: (card: Omit<KnowledgeCandidate, 'source'>) => void;
 }
 
 export interface Env {
@@ -525,6 +534,8 @@ export interface Env {
   decisionCache?: ValueCache<unknown>;
   /** Short-lived cache for completed AI overviews (bypassed on explicit refresh). */
   summaryCache?: ValueCache<CachedSummary>;
+  /** Short-lived cache for the knowledge card an engine's page showed, beside the source cache that holds its results. */
+  knowledgeCache?: ValueCache<Omit<KnowledgeCandidate, 'source'> | null>;
   /** The browser's first language as a BCP 47 tag (`zh-CN`, `en-GB`), for the overview's `browser` setting. Core has no browser to ask. */
   browserLanguage?: string;
   /** Wording for the few sentences core writes for the user, in the caller's interface language; see `CoreMessages`. What is left out falls back to Chinese. */
@@ -545,6 +556,7 @@ export interface SourceContext {
   onBlocked: (message: string, reason?: BlockReason) => void;
   onStart: () => void;
   renderer: FusionConfig['renderer'];
+  onKnowledge?: (card: Omit<KnowledgeCandidate, 'source'>) => void;
 }
 
 export interface SearchSource {
@@ -581,6 +593,8 @@ export interface BrowserEngine {
   /** Baseline for a slow-rendering engine, propagated to its source. The user can raise it; explicit cancellation still aborts immediately. */
   minTimeoutMs?: number;
   extract(doc: ParentNode, pageUrl: string, mode: SearchMode, now?: Date): Omit<SearchHit, 'source'>[];
+  /** The knowledge card (entity panel) the page shows next to its results, or null when there is none. Web mode only; see `knowledge.ts`. */
+  extractKnowledge?(doc: ParentNode, pageUrl: string): Omit<KnowledgeCandidate, 'source'> | null;
   resolve?(hits: SearchHit[], ctx: { fetch: FetchLike; signal: AbortSignal; redirectTarget?: RedirectTarget }): Promise<SearchHit[]>;
 }
 
@@ -595,6 +609,8 @@ export type PipelineEvent =
   | { type: 'academic_plan'; plan?: AcademicPlan; /** In the order the model gave them, most canonical first. */ landmarks: VerifiedLandmark[]; /** Set when no plan could be had. */ error?: string }
   | { type: 'routed'; routes: Route[]; scores: Partial<Record<IntentKey, number>>; suggest?: IntentSuggestion; /** Set when no verdict could be had. */ error?: string }
   | { type: 'judged'; results: FusedResult[]; /** Set when some or all judgments failed. */ error?: string }
+  /** The entity card for the query, whole, each time it changes (a source that read one arrived, or added to it). Web mode only. */
+  | { type: 'knowledge'; card: KnowledgeCard }
   | { type: 'summary_start'; citations: Citation[]; phase?: SummaryPhase }
   | { type: 'summary_prompt'; citations: Citation[]; messages: import('./llm').ChatMessage[]; phase?: SummaryPhase }
   | { type: 'summary_delta'; text: string; phase?: SummaryPhase }
@@ -617,6 +633,39 @@ export type SummaryPhase = 'preliminary' | 'final';
  */
 export type SummaryCheckReason = 'sufficient' | 'insufficient' | 'no-model' | 'error' | 'hidden' | 'unfinished';
 
+/** One fact row of a knowledge card, as the engine's page printed it. */
+export interface KnowledgeFact {
+  label: string;
+  value: string;
+}
+
+/**
+ * What one engine's results page showed as its entity card. Data from a page, not an answer: nothing here is checked against the
+ * world, only against the query (`knowledge.ts`).
+ */
+export interface KnowledgeCandidate {
+  source: SourceId;
+  title: string;
+  subtitle?: string;
+  description?: string;
+  /** Where the engine says the description comes from (`Wikipedia`), and the link when the page gave a direct one. */
+  descriptionSource?: { name: string; url?: string };
+  facts: KnowledgeFact[];
+  /** The engine's results page the card was read from. */
+  pageUrl: string;
+}
+
+/** The card the page shows: one entity, the candidates of the engines that showed it, merged. */
+export interface KnowledgeCard {
+  title: string;
+  subtitle?: string;
+  description?: string;
+  descriptionSource?: { name: string; url?: string };
+  facts: KnowledgeFact[];
+  /** Every engine whose page showed this entity, with the page it was read from. Two engines are not two checks: they often print the same encyclopedia. */
+  sources: { source: SourceId; pageUrl: string }[];
+}
+
 export interface Citation {
   n: number;
   url: string;
@@ -635,6 +684,8 @@ export interface PipelineResult {
   /** Academic mode with smart search on: what the model understood, and the papers it named that were found to exist. */
   plan?: AcademicPlan;
   landmarks?: VerifiedLandmark[];
+  /** Web mode: the entity card the sources' pages showed, when one matched the query. */
+  knowledge?: KnowledgeCard;
 }
 
 export interface RunOptions {
