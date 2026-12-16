@@ -27,6 +27,7 @@ import MessageQuestion from 'reicon-react/icons/MessageQuestion';
 import Notebook from 'reicon-react/icons/Notebook';
 import BookOpen from 'reicon-react/icons/BookOpen';
 import MoreH from 'reicon-react/icons/MoreH';
+import Clock from 'reicon-react/icons/Clock';
 
 type IconProps = SVGProps<SVGSVGElement>;
 type Glyph = ComponentType<Omit<IconProps, 'color' | 'ref'>>;
@@ -66,6 +67,7 @@ export const MessageCircleQuestionIcon = icon(MessageQuestion);
 export const NotebookIcon = icon(Notebook);
 export const BookOpenTextIcon = icon(BookOpen);
 export const MoreIcon = icon(MoreH);
+export const ClockIcon = icon(Clock);
 
 // The authentic X brand mark, scaled to the same 18px glyph inside the 24px box.
 export const XBrandIcon = ({ className, ...props }: IconProps) => (

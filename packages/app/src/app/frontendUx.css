@@ -24,10 +24,6 @@
 .quick-settings-panel { padding-bottom: 0.5rem; }
 .status-with-actions { align-items: center; min-height: 2.75rem; gap: 0.5rem 1.5rem; }
 .status-action { min-height: 2.25rem; }
-.source-diagnostics { position: relative; flex-basis: 100%; color: var(--fg-3); font-size: 0.875rem; }
-.source-diagnostics summary { width: fit-content; min-height: 2rem; cursor: pointer; }
-.source-diagnostics ul { padding: 1.25rem 1.5rem; margin: 0.25rem 0 0.75rem; list-style: none; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
-.source-diagnostics li { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: 1.25rem; padding: 0.25rem 0; overflow-wrap: anywhere; }
 .empty-actions { display: flex; align-items: center; justify-content: center; gap: 1.5rem; flex-wrap: wrap; }
 .active-filter { display: flex; align-items: center; justify-content: space-between; gap: 1.5rem; padding: 1.25rem 0; font-size: 0.875rem; color: var(--fg-2); overflow-wrap: anywhere; }
 .active-filter button, .ux-notice > button:not(.icon-btn) { border: 0; background: transparent; color: var(--accent); min-height: 2.75rem; white-space: nowrap; padding: 0.25rem; text-decoration: underline; text-underline-offset: 0.15em; }
@@ -42,6 +38,14 @@
   .page.idle .tab { min-height: 2.75rem; padding-inline: 1.25rem; }
   .quick-settings-panel { position: fixed; top: 4.5rem; right: 1rem; max-height: calc(100dvh - 6rem); }
   .search-suggestions { max-height: min(25rem, 65dvh); overflow-y: auto; }
-  .source-diagnostics li { grid-template-columns: 1fr; gap: 0.25rem; }
   .ux-notice { bottom: 1rem; gap: 0.75rem; }
 }
+
+/* The status line's icons: a warning where the connection broke, and the diagnostics button (an icon and a count) with its popover list. */
+.status-warn { display: inline-flex; flex: none; color: var(--warn); }
+.status-issues { color: var(--fg-3); }
+.diagnostics-list { margin: 0; padding: 0; list-style: none; }
+.diagnostics-list li { display: grid; gap: 0.25rem; padding: 0.75rem 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.diagnostics-list li:first-child { padding-top: 0; border-top: 0; }
+.diagnostics-list strong { font-weight: 600; }
+.diagnostics-list span { color: var(--fg-2); font-size: 0.875rem; }

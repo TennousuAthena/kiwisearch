@@ -39,6 +39,9 @@ const fullCard = {
 };
 const card = shortCard ? { title: 'Ada Lovelace', subtitle: 'English mathematician', description: 'An English mathematician and writer.', facts: fullCard.facts.slice(0, 2), sources: fullCard.sources } : fullCard;
 const T_RESULTS = 350; const T_FIRST_TOKEN = 2400;
+// KIWI_UPDATE=failed: the early overview is not kept, a final one is started behind it and fails (the overview must show a warning icon, not a sentence).
+const updateFailed = process.env.KIWI_UPDATE === 'failed';
+const T_CHECKED = T_FIRST_TOKEN + 6 * 220 + 160;
 const timeline = [
   { t: 30, msg: ev({ type: 'source_start', source: 'google' }) },
   { t: 40, msg: ev({ type: 'source_start', source: 'bing' }) },
@@ -51,9 +54,13 @@ const timeline = [
   ...(withCard ? [{ t: T_RESULTS + 150, msg: ev({ type: 'knowledge', card }) }] : []),
   ...summaryParts.map((text, i) => ({ t: T_FIRST_TOKEN + i * 220, msg: ev({ type: 'summary_delta', text, phase: 'preliminary' }) })),
   { t: T_FIRST_TOKEN + summaryParts.length * 220 + 100, msg: ev({ type: 'summary_done', text: summaryParts.join(''), phase: 'preliminary' }) },
-  { t: T_FIRST_TOKEN + summaryParts.length * 220 + 160, msg: ev({ type: 'summary_checked', keep: true, reason: 'sufficient' }) },
+  { t: T_FIRST_TOKEN + summaryParts.length * 220 + 160, msg: ev({ type: 'summary_checked', keep: !updateFailed, reason: updateFailed ? 'insufficient' : 'sufficient' }) },
+  ...(updateFailed ? [
+    { t: T_FIRST_TOKEN + summaryParts.length * 220 + 260, msg: ev({ type: 'summary_start', citations, phase: 'final' }) },
+    { t: T_FIRST_TOKEN + summaryParts.length * 220 + 1500, msg: ev({ type: 'summary_error', error: 'HTTP 429: rate limited', phase: 'final' }) },
+  ] : []),
 ];
-const END = T_FIRST_TOKEN + summaryParts.length * 220 + 400;
+const END = T_FIRST_TOKEN + summaryParts.length * 220 + 400 + (updateFailed ? 1500 : 0);
 
 const injected = `(() => {
   const timeline = ${JSON.stringify(timeline)};
@@ -89,6 +96,10 @@ const probe = `(() => {
     kcardDescriptionLines: (() => { const d = q('.kcard-description'); return d ? Math.round(d.getBoundingClientRect().height / parseFloat(getComputedStyle(d).lineHeight)) : null; })(),
     kcardLinks: [...document.querySelectorAll('.kcard a')].map((a) => a.getAttribute('href')),
     railChildren: rail ? [...rail.children].map((c) => c.className.split(' ')[0]) : [], railScrolls: rail ? rail.scrollHeight - rail.clientHeight : null,
+    overviewSpinner: overview ? overview.querySelectorAll('.spinner').length : 0,
+    narration: [...document.querySelectorAll('.overview-status, .overview-phase')].map((e) => e.textContent.trim()),
+    warn: q('.overview-warn') ? { label: q('.overview-warn').getAttribute('aria-label'), title: q('.overview-warn').getAttribute('title'), role: q('.overview-warn').getAttribute('role'), visible: q('.overview-warn').getBoundingClientRect().height > 0, rect: rect(q('.overview-warn')) } : null,
+    controls: overview ? [...overview.querySelectorAll('.overview-controls button')].map((b) => b.textContent.trim()).filter(Boolean) : [],
     foldToggle: !!q('.overview-toggle'), cardRect: rect(overview), topbarRight: rect(q('.settings')), brand: rect(q('.brand')), searchbox: rect(q('.searchbox')),
     contentRight: (() => { const r = rect(rail || q('.results')); return r ? r.x + r.w : null; })(), viewportW: innerWidth,
   });
@@ -127,6 +138,20 @@ for (const [theme, width, height] of viewports) {
     // Results are on screen; the overview is being prepared and has not produced a single word.
     phases.push(await at('1-waiting', T_RESULTS + 900));
     phases.push(await at('2-streaming', T_FIRST_TOKEN + 3 * 220 + 250));
+    // The copy button shows its result itself (a check, or a warning); no sentence appears. The clipboard may be refused in a headless browser: both outcomes are read.
+    await b.browser.send('Browser.grantPermissions', { permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'], origin: `chrome-extension://${ext.id}` }).catch(() => {});
+    const copyProbe = await tab.send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `(async () => {
+      const button = [...document.querySelectorAll('.overview-controls button')].find((b) => b.textContent.includes('复制'));
+      if (!button) return JSON.stringify({ button: false });
+      const icon = () => button.querySelector('svg') && button.querySelector('svg').outerHTML.length;
+      const before = icon(); button.focus(); button.click(); await new Promise((r) => setTimeout(r, 300));
+      const during = { icon: icon(), title: button.getAttribute('title'), sr: (document.querySelector('.overview-controls .sr-only') || {}).textContent, visibleCaption: !!document.querySelector('.overview-copy-status') };
+      await new Promise((r) => setTimeout(r, 2300));
+      return JSON.stringify({ button: true, iconChanged: during.icon !== before, during, after: { icon: icon() === before ? 'back to the copy icon' : 'changed', sr: (document.querySelector('.overview-controls .sr-only') || {}).textContent } });
+    })()` });
+    console.log(`[${label}] ${theme} ${width}px copy button: ${copyProbe.result.value}`);
+    // While the final overview is being written behind the early one (KIWI_UPDATE=failed only): the spinner must be on.
+    const updating = updateFailed ? await at('2b-updating', T_CHECKED + 800) : null;
     phases.push(await at('3-done', END + 700));
     // The fold: what the folded card shows, what the toggle opens, and that it folds again.
     let kcardFold = null;
@@ -145,7 +170,7 @@ for (const [theme, width, height] of viewports) {
       })()` });
       kcardFold = JSON.parse(fold.result.value);
     }
-    out.runs.push({ theme, width, phases, kcardFold });
+    out.runs.push({ theme, width, phases, kcardFold, updating });
     await b.browser.send('Target.closeTarget', { targetId: tab.targetId });
   }
   out.consoleErrors = consoleErrors;
@@ -159,6 +184,10 @@ for (const run of out.runs) {
   console.log(`   waiting : overviewInDom=${wait.overviewInDom} railVisible=${wait.railVisible} spinners=${wait.spinnersInBody} legacyBar=${wait.legacyLoadingBar} firstResultY=${wait.firstResult?.y}`);
   console.log(`   streaming: overviewVisible=${stream.overviewVisible} text="${stream.overviewText.replace(/\n/g, ' ')}" railX=${stream.railRect?.x} resultsRight=${stream.resultsCol ? stream.resultsCol.x + stream.resultsCol.w : '-'} firstResultShift(waiting→streaming)=${shift(wait, stream)}px`);
   console.log(`   done    : firstResultShift(waiting→done)=${shift(wait, done)}px`);
+  const state = (p) => `spinner=${p.overviewSpinner} captions=${JSON.stringify(p.narration)} warn=${p.warn ? JSON.stringify({ label: p.warn.label, role: p.warn.role, visible: p.warn.visible }) : null} controls=${JSON.stringify(p.controls)}`;
+  console.log(`   overview streaming: ${state(stream)}`);
+  if (run.updating) console.log(`   overview updating : ${state(run.updating)}`);
+  console.log(`   overview done     : ${state(done)}`);
   console.log(`   layout  : viewport=${done.viewportW} brand.x=${done.brand?.x} searchbox.x=${done.searchbox?.x} results.x=${done.resultsCol?.x} card=${JSON.stringify(done.cardRect)} contentRight=${done.contentRight} gear.x=${done.topbarRight?.x}`);
   if (withCard) console.log(`   fold    : ${JSON.stringify(run.kcardFold)}`);
   if (withCard) console.log(`   kcard   : rect=${JSON.stringify(done.kcard)} facts=${done.kcardFacts} shown=${done.kcardFactsShown} descLines=${done.kcardDescriptionLines} toggle=${JSON.stringify(done.kcardToggle)} rail=${JSON.stringify(done.railChildren)} railScrollPx=${done.railScrolls} links=${JSON.stringify(done.kcardLinks)}`);

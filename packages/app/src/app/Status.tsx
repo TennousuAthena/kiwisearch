@@ -1,11 +1,13 @@
 import type { SearchMode, SourceId, SuggestMode } from '@kiwi-search/core';
 import { memo } from 'react';
 import { OptionsLink } from './OptionsLink';
-import { emptyReason } from '../lib/searchFeedback';
+import { ResultPopover } from './ResultPopover';
+import { diagnosticRows, emptyReason } from '../lib/searchFeedback';
 import { sourceName } from '../lib/sourceMarks';
 import { t } from '../i18n';
-import { CircleAlertIcon, RotateIcon, TriangleAlertIcon } from '../lib/icons';
-import { decisionModelNotes, formatDuration, modeLabel } from '../lib/results';
+import { ArrowLeftIcon, CircleAlertIcon, RotateIcon, TriangleAlertIcon } from '../lib/icons';
+import { ModeIcon } from '../lib/modeIcons';
+import { formatDuration, modeLabel } from '../lib/results';
 import { firstBlocked, type SearchState } from '../lib/searchState';
 import { offerText, suggestionName } from '../lib/suggestion';
 
@@ -16,54 +18,58 @@ interface StatusProps {
   onOpenWorker: (source: SourceId) => void;
   onStop?: () => void;
   onRetry?: () => void;
+  /** The English-only limit left an academic search without a plan to turn a Chinese query into English. */
+  englishOnlyNoPlan?: boolean;
 }
 
-/** One quiet line under the tabs: the count, plus the few things that need the user's attention. */
-export const StatusLine = memo(function StatusLine({ state, visibleCount, onOpenWorker, onStop, onRetry }: StatusProps) {
+/**
+ * One quiet line under the tabs: the count, a spinner while more is coming, and the few things the reader can act on (stop, search again,
+ * verify, sign in). What the page would otherwise say about itself (searching, stopped, loading more, a feature that did not run) is a
+ * spinner, an icon with its sentence as the tooltip, or the diagnostics popover: no caption (DESIGN.md, "禁忌：用小字代替设计").
+ */
+export const StatusLine = memo(function StatusLine({ state, visibleCount, onOpenWorker, onStop, onRetry, englishOnlyNoPlan = false }: StatusProps) {
   const login = firstBlocked(state, 'login');
   const captcha = firstBlocked(state, 'captcha');
   const done = state.stage === 'done' && !state.fatal;
-  const errors = Object.entries(state.sourceErrors ?? {}) as [SourceId, string][];
   const active = (state.stage !== 'done' || state.running.length > 0) && !state.fatal;
-  const loadingMore = state.stage === 'done' && state.running.length > 0;
+  const issues = diagnosticRows(state, done, englishOnlyNoPlan);
   return (
     <div className="status status-with-actions">
-      {state.stage !== 'done' && !state.fatal && <span>{t('ux.status.searching')}</span>}
       {done && (
         <span>{t('newtab.status.resultCount', { count: visibleCount, duration: formatDuration((state.finishedAt ?? state.startedAt) - state.startedAt) })}</span>
       )}
-      {state.outcome === 'interrupted' && <span className="warn">{t('ux.status.interrupted')}</span>}
-      {state.outcome === 'stopped' && <span>{t('ux.status.stopped')}</span>}
+      {active && <span className="spinner" aria-hidden="true" />}
+      {state.outcome === 'interrupted' && <span className="status-warn" role="img" aria-label={t('ux.status.interrupted')} title={t('ux.status.interrupted')}><TriangleAlertIcon /></span>}
       {active && onStop && <button type="button" className="status-action" onClick={onStop}>{t('ux.status.stop')}</button>}
       {(state.outcome === 'interrupted' || state.outcome === 'stopped') && onRetry && <button type="button" className="status-action" onClick={onRetry}><RotateIcon />{t('ux.status.retry')}</button>}
-      {errors.length > 0 && <details className="source-diagnostics"><summary>{t('ux.status.details', { count: errors.length })}</summary><ul>{errors.map(([source, error]) => <li key={source}><strong>{sourceName(source)}</strong><span>{error}</span></li>)}</ul></details>}
-      {loadingMore && <span>{t('newtab.status.loadingMore')}</span>}
+      {issues.length > 0 && (
+        <ResultPopover label={t('ux.status.details', { count: issues.length })} triggerClass="result-ux-button status-issues" trigger={<><CircleAlertIcon />{issues.length}</>}>
+          {() => <>
+            <p className="result-ux-popover-title">{t('ux.status.detailsTitle')}</p>
+            <ul className="diagnostics-list">{issues.map((issue) => <li key={issue.key} title={issue.title}><strong>{issue.label}</strong><span>{issue.reason}</span></li>)}</ul>
+          </>}
+        </ResultPopover>
+      )}
       {login && (
-        <button type="button" className="status-action warn" onClick={() => onOpenWorker(login)}>
+        <button type="button" className="status-action warn" title={t('newtab.status.loginWhy')} aria-label={`${t('newtab.status.loginWhy')}${t('newtab.status.loginNeeded')}`} onClick={() => onOpenWorker(login)}>
           <TriangleAlertIcon />
           {t('newtab.status.loginNeeded')}
         </button>
       )}
       {captcha && (
-        <button type="button" className="status-action warn" onClick={() => onOpenWorker(captcha)}>
+        <button type="button" className="status-action warn" title={t('newtab.status.captchaWhy')} aria-label={`${t('newtab.status.captchaWhy')}${t('newtab.status.captchaNeeded')}`} onClick={() => onOpenWorker(captcha)}>
           <TriangleAlertIcon />
           {t('newtab.status.captchaNeeded')}
         </button>
       )}
-      {done &&
-        decisionModelNotes(state).map((note) => (
-          <span key={note.text} title={note.title}>
-            {note.text}
-          </span>
-        ))}
-      {done && state.mode === 'academic' && state.planError && <span title={state.planError}>{t('newtab.status.planFailed', { error: state.planError })}</span>}
     </div>
   );
 });
 
 /**
- * One quiet line about the tab the decision model thinks the user wants: either "we moved you there" with the way back,
- * or an offer to go. Nothing when there is nothing to say.
+ * The tab the decision model thinks the user wants: where it moved the search to (one button back, with an arrow), or an offer to go (one
+ * button with the tab's icon). The sentence that explains it ("已切换到…", "这个搜索词可能更适合…") is the button's tooltip and part of its
+ * accessible name, not a line of text. Nothing when there is nothing to offer.
  */
 export function SuggestionLine({
   moved,
@@ -77,21 +83,24 @@ export function SuggestionLine({
   onSwitch: (mode: SuggestMode) => void;
 }) {
   if (moved) {
+    const why = t('newtab.status.suggestionMoved', { mode: modeLabel(moved.mode) });
     return (
       <div className="status suggestion">
-        <span>{t('newtab.status.suggestionMoved', { mode: modeLabel(moved.mode) })}</span>
-        <button type="button" className="status-action" onClick={onStayOnWeb}>
+        <button type="button" className="status-action" title={why} aria-label={t('ux.label.reasonAction', { reason: why, action: t('newtab.status.suggestionStay') })} onClick={onStayOnWeb}>
+          <ArrowLeftIcon />
           {t('newtab.status.suggestionStay')}
         </button>
       </div>
     );
   }
   if (!offer) return null;
+  const why = offerText(offer);
+  const label = t('newtab.status.suggestionSwitch', { name: suggestionName(offer) });
   return (
     <div className="status suggestion">
-      <span>{offerText(offer)}</span>
-      <button type="button" className="status-action" onClick={() => onSwitch(offer)}>
-        {t('newtab.status.suggestionSwitch', { name: suggestionName(offer) })}
+      <button type="button" className="status-action" title={why} aria-label={t('ux.label.reasonAction', { reason: why, action: label })} onClick={() => onSwitch(offer)}>
+        <ModeIcon mode={offer} />
+        {label}
       </button>
     </div>
   );

@@ -163,7 +163,6 @@
 .chips { display: flex; flex-wrap: wrap; gap: 0.75rem; }
 .lang-chips { margin-top: 1.25rem; }
 .toolbar + .lang-chips { margin-top: 0.75rem; }
-.lang-note { margin-top: 0.75rem; color: var(--fg-3); font-size: 0.875rem; line-height: 1.6; }
 .chip {
   min-height: 2rem;
   padding: 0 1.25rem;
@@ -192,11 +191,15 @@
   border-radius: var(--radius-xl);
   background: var(--overview-bg);
 }
-.overview-title { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; color: var(--fg); font-size: 1.125rem; font-weight: 600; }
+.overview-head { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; }
+.overview-title { display: flex; align-items: center; gap: 0.5rem; margin: 0; color: var(--fg); font-size: 1.125rem; font-weight: 600; }
 .overview-title svg { color: var(--accent); }
+.overview-warn { display: inline-flex; flex: none; color: var(--warn); }
 
-.overview-note, .overview-hint { color: var(--fg-3); font-size: 0.875rem; }
-.overview-hint { margin: 0.75rem 0 0; font-size: 0.875rem; }
+.overview-hint { display: flex; align-items: center; gap: 0.5rem; margin: 0.75rem 0 0; color: var(--fg-3); font-size: 0.875rem; }
+.overview-hint svg { flex: none; color: var(--accent); }
+.overview-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; color: var(--fg-3); font-size: 0.875rem; }
+.overview-time { display: inline-flex; align-items: center; gap: 0.25rem; }
 .overview .alert { padding: 1.25rem 1.25rem; }
 .sk-lines { display: grid; gap: 1rem; margin-top: 1.25rem; }
 .sk-lines .sk { height: 0.75rem; }
@@ -437,7 +440,6 @@ a.cite:hover { background: var(--accent-solid); color: var(--on-accent); }
 .news-byline { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; }
 .news-thumbnail { display: block; flex: 0 0 7.5rem; width: 7.5rem; margin-top: 2.75rem; aspect-ratio: 4 / 3; overflow: hidden; border-radius: var(--radius-sm); }
 .news-thumbnail img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.news-stale button { margin-left: 0.5rem; padding: 0; border: 0; background: transparent; color: var(--link); font: inherit; text-decoration: underline; text-underline-offset: 0.15em; }
 @media (max-width: 640px) {
   .tab { padding-inline: 1rem; }
   .page.idle .tab { padding-inline: 1.25rem; }

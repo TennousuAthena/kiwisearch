@@ -90,9 +90,6 @@ export const newtab = {
   'newtab.serviceError.rateLimit': '请求过于频繁，已被服务限流（HTTP 429）',
   'newtab.serviceError.network': '无法连接到这个服务，请检查网络或代理设置',
 
-  'newtab.decisionNote.intent': '自动补搜未生效：{reason}',
-  'newtab.decisionNote.judge': '智能过滤未生效：{reason}',
-  'newtab.decisionNote.both': '自动补搜、智能过滤未生效：{reason}',
 
   // lib/suggestion.ts
   'newtab.suggestion.name.images': '图片',
@@ -145,10 +142,15 @@ export const newtab = {
 
   // Status.tsx
   'newtab.status.resultCount': '{count} 条结果（{duration}）',
-  'newtab.status.loadingMore': '仍在加载更多结果…',
-  'newtab.status.loginNeeded': '部分来源需要登录，暂无这些来源的结果 · 去登录',
-  'newtab.status.captchaNeeded': '部分来源需要人机验证，暂无这些来源的结果 · 去验证',
-  'newtab.status.planFailed': '智能学术搜索未生效：{error}',
+  // The diagnostics list: the optional features that did not run, named as the settings page names them.
+  'newtab.feature.intent': '自动补搜',
+  'newtab.feature.judge': '智能过滤',
+  'newtab.feature.plan': '智能学术搜索',
+  // The button says what to do; why is its tooltip and, with the label, its accessible name.
+  'newtab.status.loginNeeded': '去登录',
+  'newtab.status.captchaNeeded': '去验证',
+  'newtab.status.loginWhy': '部分来源需要登录，暂无这些来源的结果。',
+  'newtab.status.captchaWhy': '部分来源需要人机验证，暂无这些来源的结果。',
   'newtab.status.suggestionMoved': '已切换到“{mode}”',
   'newtab.status.suggestionStay': '返回网页结果',
   'newtab.status.suggestionSwitch': '切换到“{name}”',
@@ -191,7 +193,7 @@ export const newtab = {
   'newtab.results.hiddenOpen': '已隐藏 {count} 条结果 · 收起',
 
   // Overview.tsx. `configureHint` has the link where `<link>…</link>` stands.
-  'newtab.overview.configureHint': '<link>设置 AI 模型</link>后，这里会显示带引用的 AI 概览。',
+  'newtab.overview.configureHint': '<link>设置 AI 模型</link>',
   'newtab.overview.title': 'AI 概览',
   'newtab.overview.loading': '正在读取前 {count} 篇来源…',
   'newtab.overview.starting': '正在启动浏览器内置模型…',

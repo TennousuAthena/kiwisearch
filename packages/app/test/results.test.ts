@@ -220,22 +220,22 @@ describe('explainServiceError', () => {
 describe('decisionModelNotes', () => {
   const nope = 'HTTP 451: {"title":"Typesafe is not available in your region.","status":451}';
 
-  it('says nothing when nothing went wrong', () => {
+  it('has nothing when nothing went wrong', () => {
     expect(decisionModelNotes({ mode: 'web' })).toEqual([]);
   });
 
-  it('puts one reason on one line when the same thing stopped both features', () => {
+  it('is one entry per feature, with the reason in words and the raw error as the tooltip', () => {
     const notes = decisionModelNotes({ mode: 'web', judgeError: nope, intentError: nope });
-    expect(notes).toHaveLength(1);
-    expect(notes[0].text).toMatch(/^自动补搜、智能过滤未生效：.*HTTP 451/);
+    expect(notes.map((n) => n.what)).toEqual(['intent', 'judge']);
+    expect(notes[0].reason).toMatch(/451/);
     expect(notes[0].title).toContain('Typesafe is not available');
   });
 
   it('keeps different reasons apart, and only blames the platform search in a general search', () => {
-    expect(decisionModelNotes({ mode: 'web', judgeError: '超过 6000ms', intentError: nope }).map((n) => n.text)).toEqual([
-      expect.stringMatching(/^自动补搜未生效：.*451/),
-      '智能过滤未生效：超过 6000ms',
+    expect(decisionModelNotes({ mode: 'web', judgeError: '超过 6000ms', intentError: nope }).map((n) => [n.what, n.reason])).toEqual([
+      ['intent', expect.stringMatching(/451/)],
+      ['judge', '超过 6000ms'],
     ]);
-    expect(decisionModelNotes({ mode: 'academic', judgeError: '超过 6000ms', intentError: nope }).map((n) => n.text)).toEqual(['智能过滤未生效：超过 6000ms']);
+    expect(decisionModelNotes({ mode: 'academic', judgeError: '超过 6000ms', intentError: nope }).map((n) => [n.what, n.reason])).toEqual([['judge', '超过 6000ms']]);
   });
 });

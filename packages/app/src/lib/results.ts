@@ -222,21 +222,18 @@ export function explainServiceError(message: string): string {
   return message;
 }
 
+/** An optional feature that did not run in this search, and why. */
+export interface FeatureNote { what: 'intent' | 'judge'; reason: string; title: string }
+
 /**
- * What to tell the reader when the decision model could not be used for this search: one line saying what was skipped and why,
- * not one per feature when the reason is the same. Nothing when nothing went wrong.
+ * What the decision model could not do in this search, one entry per feature, for the diagnostics list: the reason in words a person can
+ * act on, and the raw error as its tooltip. Nothing when nothing went wrong. It is not written out as a sentence on the page.
  */
-export function decisionModelNotes(s: { mode: SearchMode; judgeError?: string; intentError?: string }): { text: string; title: string }[] {
-  const failed = [
+export function decisionModelNotes(s: { mode: SearchMode; judgeError?: string; intentError?: string }): FeatureNote[] {
+  return [
     ...(s.mode === 'web' && s.intentError ? [{ what: 'intent' as const, raw: s.intentError }] : []),
     ...(s.judgeError ? [{ what: 'judge' as const, raw: s.judgeError }] : []),
-  ].map((f) => ({ ...f, reason: explainServiceError(f.raw) }));
-  if (!failed.length) return [];
-  if (failed.every((f) => f.reason === failed[0].reason)) {
-    const text = failed.length > 1 ? t('newtab.decisionNote.both', { reason: failed[0].reason }) : t(`newtab.decisionNote.${failed[0].what}`, { reason: failed[0].reason });
-    return [{ text, title: failed.map((f) => f.raw).join('\n') }];
-  }
-  return failed.map((f) => ({ text: t(`newtab.decisionNote.${f.what}`, { reason: f.reason }), title: f.raw }));
+  ].map((f) => ({ what: f.what, reason: explainServiceError(f.raw), title: f.raw }));
 }
 
 /** First `max` characters on one line, with an ellipsis when cut. */

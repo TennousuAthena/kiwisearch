@@ -4,7 +4,7 @@ import { useKiwiHost } from '../lib/hostContext';
 import { type AcademicLanguage } from '../lib/academicLanguage';
 import { readPageParams, writePageLocation, type LocationStyle } from '../lib/pageLocation';
 import { t } from '../i18n';
-import { CloseIcon } from '../lib/icons';
+import { ClockIcon, CloseIcon, RotateIcon } from '../lib/icons';
 import type { DomainPreferenceUndo } from '@kiwi-search/protocol';
 import { captureReadingPosition, createSnapshotCache, rememberQuery, restoreReadingPosition, type ReadingPosition } from '../lib/searchHistory';
 import { getUiPreferences, initializeUiPreferences, useUiPreferences } from '../lib/uiPreferences';
@@ -449,6 +449,7 @@ export default function App() {
             visibleCount={shown.length + landmarkResults.length}
             onStop={stop} onRetry={retryCurrent}
             onOpenWorker={onOpenWorker}
+            englishOnlyNoPlan={state.mode === 'academic' && academicLanguage === 'en' && !state.plan && hasCjk(state.query)}
           />
           <SuggestionLine moved={state.query === moved?.query && state.mode === moved?.mode ? moved : null} offer={moved ? null : suggestion?.kind === 'offer' ? suggestion.mode : null} onStayOnWeb={stayOnWeb} onSwitch={changeMode} />
           {state.fatal && <FatalError message={state.fatal} onRetry={retryCurrent} />}
@@ -463,14 +464,17 @@ export default function App() {
                 {showOverview && (quickAnswer && !quickAnswer.remainder
                   ? <Overview state={state} controlsOnly onHoverCite={setHoverCite} summaryMode={preferences.summaryMode} onRetry={onSummarizeDefault} onRefresh={onSummarizeFresh} onStop={stopSummary} />
                   : <Overview key={`${state.query}|${state.mode}|${state.startedAt}`} state={state} text={quickAnswer?.remainder} onHoverCite={setHoverCite} expanded={overviewExpanded} onExpandedChange={setOverviewExpanded} summaryMode={preferences.summaryMode} onGenerate={onSummarizeDefault} onRetry={onSummarizeDefault} onRefresh={onSummarizeFresh} onStop={stopSummary} />)}
-                {state.mode === 'news' && state.summary && state.news?.summaryAt && (
-                  <p className="overview-note">{t('newtab.news.summaryAt', { time: formatNewsDate(state.news.summaryAt) ?? state.news.summaryAt })}</p>
-                )}
-                {state.mode === 'news' && state.summaryStale && state.summaryStatus !== 'error' && (
-                  <p className="overview-note news-stale" role="status">
-                    {t('newtab.news.summaryStale')}
-                    <button type="button" onClick={onSummarizeFresh} disabled={summaryWorking(state)}>{t('ux.summary.refresh')}</button>
-                  </p>
+                {/* The news overview's evidence time is a clock and a time, and "there is something newer" is the update button; their sentences are tooltips. */}
+                {state.mode === 'news' && ((state.summary && state.news?.summaryAt) || (state.summaryStale && state.summaryStatus !== 'error')) && (
+                  <div className="overview-meta">
+                    {state.summary && state.news?.summaryAt && (() => {
+                      const time = formatNewsDate(state.news.summaryAt) ?? state.news.summaryAt;
+                      return <span className="overview-time" title={t('newtab.news.summaryAt', { time })}><ClockIcon />{time}</span>;
+                    })()}
+                    {state.summaryStale && state.summaryStatus !== 'error' && (
+                      <button type="button" className="result-ux-button" title={t('newtab.news.summaryStale')} onClick={onSummarizeFresh} disabled={summaryWorking(state)}><RotateIcon />{t('ux.summary.refresh')}</button>
+                    )}
+                  </div>
                 )}
               </div>
             )}
@@ -478,10 +482,6 @@ export default function App() {
               {siteFilter && <div className="active-filter"><span>{t(siteFilter.kind === 'only' ? 'ux.site.only' : 'ux.site.exclude', { domain: siteFilter.domain })}</span><button type="button" onClick={() => setSiteFilter(null)}>{t('ux.site.clear')}</button></div>}
               {state.mode === 'academic' && state.plan && <PlanLine plan={state.plan} />}
           {state.mode === 'academic' && <Landmarks results={landmarkResults} citedUrls={citedUrls} />}
-
-              {state.mode === 'academic' && academicLanguage === 'en' && state.stage === 'done' && !state.plan && hasCjk(state.query) && (
-                <p className="lang-note">{t('newtab.academic.languageNoPlan')}</p>
-              )}
 
               {shown.length === 0 && state.stage === 'searching' && !state.fatal && <ListSkeleton mode={state.mode} />}
               {shown.length === 0 && landmarkResults.length === 0 && state.stage !== 'searching' && !state.fatal && (
