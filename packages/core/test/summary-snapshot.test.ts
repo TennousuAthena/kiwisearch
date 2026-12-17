@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createValueCache } from '../src/cache';
 import { DEFAULT_CONFIG } from '../src/config';
 import type { Env, FusedResult, PipelineEvent } from '../src/types';
-import { summarizeSnapshot } from '../src/summarySnapshot';
+import { rememberSummary, summarizeSnapshot } from '../src/summarySnapshot';
 
 const mocks = vi.hoisted(() => ({ contents: vi.fn(), flag: vi.fn(), stream: vi.fn() }));
 vi.mock('../src/content', () => ({ fetchContents: mocks.contents }));
@@ -16,6 +17,20 @@ beforeEach(() => {
 });
 
 describe('summary from existing evidence', () => {
+  it('does not replay a kept draft that cited a result outside the final evidence', async () => {
+    const cfg = config();
+    cfg.summary.maxSources = 1;
+    const cachedEnv: Env = { ...env, summaryCache: createValueCache() };
+    const first = hit('a');
+    const lower = hit('lower');
+    const draft = { summary: 'Kept draft [1]', citations: [{ n: 1, url: lower.url, title: lower.title }], summaryAt: '2026-12-17T00:00:00Z' };
+    rememberSummary('Question', [first, lower], cfg, cachedEnv, 'web', draft);
+
+    const replay = await summarizeSnapshot('Question', [first, { ...lower, hidden: { reason: 'junk' } }], cfg, cachedEnv, { mode: 'web' });
+    expect(replay.summary).toBe('Answer [1]');
+    expect(replay.citations).toEqual([{ n: 1, url: first.url, title: first.title }]);
+  });
+
   it('streams without querying sources and retries the same checked text without re-fetching', async () => {
     const events: PipelineEvent[] = []; const snapshots: FusedResult[][] = [];
     const manualConfig = config(); manualConfig.summary.enabled = false;
