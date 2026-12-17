@@ -34,6 +34,8 @@ Changing the saved spelling of the API address on blur (such as trimming a trail
 
 Checked on 2026-11-24 with mock responses: Test connection requires non-blank text in the selected API format. A successful HTTP status with no readable reply shows a localized format error. No live service or browser UI was checked for this change.
 
+Changing the tested settings resets Test connection and discards any pending result, even if the settings are changed back. Checked on 2026-12-17 in the rendered component with deferred mock responses: a successful reply from the old address stays hidden, the new address can report its own HTTP 503, and a stale rejection cannot replace a newer success. The fix was not rechecked against a live service.
+
 Restoring defaults resets the overview's active selection and remembered model names but keeps each profile's endpoint, Key and bound origin. As before, the independent decision model configuration is preserved while the sharing switch resets.
 
 Checked on 2026-11-24 in disposable Chrome against four local mock catalogs: headers and paths, stale results after a provider switch, retaining the typed model, and a simulated Ollama 403. No actual model service or Firefox runtime was tested.

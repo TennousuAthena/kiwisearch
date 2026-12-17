@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { t } from '@kiwi-search/app/i18n';
 import { CheckIcon, CircleAlertIcon } from '@kiwi-search/app/icons';
 
@@ -13,16 +13,23 @@ type Test = { state: 'idle' } | { state: 'testing' } | { state: 'ok'; ms: number
 /** A "测试连接" button and its answer. `watch` changes whenever what is being tested does, which clears the old answer. */
 export function TestRow({ run, watch }: { run: () => Promise<TestReply | undefined>; watch: string }) {
   const [test, setTest] = useState<Test>({ state: 'idle' });
-  useEffect(() => setTest({ state: 'idle' }), [watch]);
+  const generation = useRef(0);
+  useLayoutEffect(() => {
+    setTest({ state: 'idle' });
+    return () => { generation.current += 1; };
+  }, [watch]);
 
   async function start() {
+    const request = ++generation.current;
     setTest({ state: 'testing' });
+    let result: Test;
     try {
       const reply = await run();
-      setTest(reply?.ok ? { state: 'ok', ms: reply.ms ?? 0 } : { state: 'error', message: reply?.error ?? t('options.test.noReply') });
+      result = reply?.ok ? { state: 'ok', ms: reply.ms ?? 0 } : { state: 'error', message: reply?.error ?? t('options.test.noReply') };
     } catch (error) {
-      setTest({ state: 'error', message: error instanceof Error ? error.message : String(error) });
+      result = { state: 'error', message: error instanceof Error ? error.message : String(error) };
     }
+    if (request === generation.current) setTest(result);
   }
 
   return (
