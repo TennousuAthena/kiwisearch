@@ -86,6 +86,23 @@ describe('config versioning', () => {
     expect(llmEndpoint(baseUrl, 'chat-completions', model, false)).toBe('https://gateway.example/chat/completions');
   });
 
+  it('unpacks the synced custom endpoint saved by a version 6 receiver', () => {
+    const custom = { endpoint: { baseUrl: 'https://new.example/v1', apiFormat: 'responses' } };
+    const selection = { provider: 'custom', model: 'synced-model' };
+    const { llm, judge } = mergeConfig(DEFAULT_CONFIG, migrateConfig({
+      version: 6,
+      llm: { baseUrl: 'https://api.openai.com/v1', model: 'old', selection, profiles: { custom } },
+      judge: { llm: {
+        baseUrl: 'https://old.example/v1', apiKey: 'mock-legacy', model: 'old', selection, profiles: { custom },
+      } },
+    }));
+    const expected = { baseUrl: 'https://new.example/v1', apiFormat: 'responses', model: 'synced-model', apiKey: '' };
+    expect(resolveLlmSettings(llm)).toEqual(expected);
+    expect(resolveLlmSettings(judge.llm)).toEqual(expected);
+    expect(llm.profiles?.custom).not.toHaveProperty('endpoint');
+    expect(judge.llm.profiles?.custom?.apiKeyOrigin).toBe('https://old.example');
+  });
+
   it('gives a config stored before block lists existed the defaults, and fills what a partial one leaves out', () => {
     const before = mergeConfig(DEFAULT_CONFIG, migrateConfig({ judge: { blockedDomains: ['a.com'] } }));
     expect(before.judge.blockedDomains).toEqual(['a.com']);
