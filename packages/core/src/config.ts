@@ -163,7 +163,7 @@ const MIGRATIONS: Record<number, Migration> = {
       const legacy = migrated.profiles![provider]!;
       const received = profiles?.[provider];
       const origin = httpOrigin(legacy.baseUrl);
-      const bareCustom = provider === 'custom' && origin && llmBaseUrl(legacy.baseUrl) === origin;
+      const bareCustom = provider === 'custom' && typeof legacy.baseUrl === 'string' && origin && llmBaseUrl(legacy.baseUrl) === origin;
       const profile = { ...legacy, ...(bareCustom ? { baseUrl: origin + '/chat/completions' } : {}), ...received };
       if (received?.apiKey !== undefined && !received.apiKeyOrigin) delete profile.apiKeyOrigin;
       return {
