@@ -1,5 +1,5 @@
 import type { FusedResult, SearchMode } from '@kiwi-search/core';
-import { Fragment, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, memo, useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { tr } from '../i18n/rich';
 import { ChevronDownIcon } from '../lib/icons';
@@ -378,12 +378,14 @@ const itemFor = (mode: SearchMode, result: FusedResult) => {
 };
 
 /** `plain` leaves the engine marks off: the folded section lists what the filter hid, where they would only distract. */
-function Card({ mode, plain, siteMenu = true, onSiteAction, ...props }: ItemProps & { mode: SearchMode; plain?: boolean; siteMenu?: boolean; onSiteAction?: SiteActionHandler }) {
+const Card = memo(function Card({ mode, plain, siteMenu = true, onSiteAction, onSnippetExpandedChange, ...props }: Omit<ItemProps, 'onSnippetExpandedChange'> & { mode: SearchMode; plain?: boolean; siteMenu?: boolean; onSiteAction?: SiteActionHandler; onSnippetExpandedChange?: (key: string, expanded: boolean) => void }) {
   const Item = itemFor(mode, props.result);
-  return <Item {...props} marks={plain ? undefined : <SourceMarks sources={props.result.sources} />} actions={!plain && siteMenu && onSiteAction ? <ResultActions url={props.result.url} onSiteAction={onSiteAction} /> : undefined} />;
-}
+  const key = props.result.key;
+  const handleSnippetChange = useCallback((expanded: boolean) => onSnippetExpandedChange?.(key, expanded), [onSnippetExpandedChange, key]);
+  return <Item {...props} onSnippetExpandedChange={onSnippetExpandedChange ? handleSnippetChange : undefined} marks={plain ? undefined : <SourceMarks sources={props.result.sources} />} actions={!plain && siteMenu && onSiteAction ? <ResultActions url={props.result.url} onSiteAction={onSiteAction} /> : undefined} />;
+});
 
-export function ResultList({
+export const ResultList = memo(function ResultList({
   results,
   mode,
   hoverCite,
@@ -411,7 +413,7 @@ export function ResultList({
         const n = citedUrls.get(result.url);
         return (
           <Fragment key={result.key}>
-            <Card mode={mode} result={result} highlighted={n !== undefined && n === hoverCite} siteMenu={siteMenu} onSiteAction={onSiteAction} snippetExpanded={expandedSnippetKeys?.includes(result.key)} onSnippetExpandedChange={(expanded) => onSnippetExpandedChange?.(result.key, expanded)} />
+            <Card mode={mode} result={result} highlighted={n !== undefined && n === hoverCite} siteMenu={siteMenu} onSiteAction={onSiteAction} snippetExpanded={expandedSnippetKeys?.includes(result.key)} onSnippetExpandedChange={onSnippetExpandedChange} />
             {between && index + 1 === between.after && between.node}
           </Fragment>
         );
@@ -419,10 +421,10 @@ export function ResultList({
       {between && results.length < between.after && between.node}
     </div>
   );
-}
+});
 
 /** Results the filter hid, folded away but one click from view so a wrong call is easy to catch. */
-export function HiddenResults({ results, mode, open: controlledOpen, onOpenChange }: { results: FusedResult[]; mode: SearchMode; open?: boolean; onOpenChange?: (open: boolean) => void }) {
+export const HiddenResults = memo(function HiddenResults({ results, mode, open: controlledOpen, onOpenChange }: { results: FusedResult[]; mode: SearchMode; open?: boolean; onOpenChange?: (open: boolean) => void }) {
   const [localOpen, setLocalOpen] = useState(false);
   const open = controlledOpen ?? localOpen;
   const setOpen = (value: boolean) => { if (controlledOpen === undefined) setLocalOpen(value); onOpenChange?.(value); };
@@ -442,4 +444,4 @@ export function HiddenResults({ results, mode, open: controlledOpen, onOpenChang
       )}
     </section>
   );
-}
+});

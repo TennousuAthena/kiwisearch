@@ -1,2 +1,2 @@
-.source-logo { flex: none; border-radius: 3px; }
+.source-logo { flex: none; border-radius: 0.5rem; }
 :root[data-theme='dark'] .source-logo.inv { filter: invert(1); }

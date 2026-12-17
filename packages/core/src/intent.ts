@@ -1,5 +1,5 @@
 import { errorMessage, withTimeout } from './http';
-import { askDecision } from './decision';
+import { askDecision, decisionModelName, resolveDecisionProvider } from './decision';
 import { coreMessages } from './messages';
 import type { Env, FusionConfig, IntentKey, IntentSuggestion, Route, SuggestMode } from './types';
 
@@ -88,8 +88,16 @@ export interface IntentVerdict {
   error?: string;
 }
 
+const INTENT_CACHE_TTL_MS = 10 * 60_000;
+
 export async function judgeIntent(query: string, config: FusionConfig, env: Env, signal?: AbortSignal): Promise<IntentVerdict> {
   const { judge, intent } = config;
+  const via = resolveDecisionProvider(config);
+  const cacheKey = via ? `intent|${via}|${decisionModelName(config)}|${query.trim().toLowerCase()}` : undefined;
+  if (cacheKey) {
+    const cached = env.decisionCache?.get(cacheKey) as Partial<Record<IntentKey, number>> | undefined;
+    if (cached) return { routes: ROUTES.filter((route) => (cached[route] ?? 0) >= intent.threshold), scores: cached, suggest: suggestionFrom(cached, intent) };
+  }
   const deadline = withTimeout(signal, intent.timeoutMs);
   try {
     const { answers } = await askDecision(env, config, buildIntentRequest(query, judge.model), deadline.signal);
@@ -98,6 +106,7 @@ export async function judgeIntent(query: string, config: FusionConfig, env: Env,
       const value = answers[key]?.noul;
       if (typeof value === 'number') scores[key] = value;
     }
+    if (cacheKey && Object.keys(scores).length) env.decisionCache?.set(cacheKey, scores, INTENT_CACHE_TTL_MS);
     return { routes: ROUTES.filter((route) => (scores[route] ?? 0) >= intent.threshold), scores, suggest: suggestionFrom(scores, intent) };
   } catch (e) {
     if (signal?.aborted) throw e;

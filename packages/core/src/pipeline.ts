@@ -3,23 +3,31 @@ import { applyAcademicLanguage } from './academicLanguage';
 import { citesHidden, judgeSufficiency, type SufficiencyVerdict } from './earlyOverview';
 import { landmarksOf, planAcademicQuery, planSourceIds, searchWithPlan, verifyPapers } from './academic';
 import { loadBlocklist, type Blocklist } from './blocklist';
+import { resolveDecisionProvider } from './decision';
 import { applyRerank, fuse, mergeLateHits } from './fusion';
 import { errorMessage, withTimeout } from './http';
 import { judgeIntent } from './intent';
 import { applyNewsOptions, normalizeNewsOptions } from './news';
-import { applyDomainRules, applyJudgments, judgeEnabled, judgeResults, MIN_VISIBLE } from './judge';
+import { applyDomainRules, applyJudgments, isUrlBlocked, judgeEnabled, judgeResults, MIN_VISIBLE } from './judge';
+import { buildCard } from './knowledge';
 import { hideUnresolvedLinks } from './links';
 import { llmUsable } from './llm';
 import { rerank } from './rerank';
 import { SOURCES } from './sources';
-import { checkedContents, selectEvidence, summarizeSnapshot, type SummaryOutcomeStatus } from './summarySnapshot';
+import { checkedContents, rememberSummary, selectEvidence, summarizeSnapshot, type SummaryOutcomeStatus } from './summarySnapshot';
 import { modeHasText } from './types';
 import { foldWikipediaEditions, wikipediaFoldEnabled, wikipediaTarget } from './wikipedia';
-import type { AcademicPlan, BlockReason, Citation, Env, FusedResult, FusionConfig, NewsSearchInfo, PipelineEvent, PipelineResult, RunOptions, SearchHit, SourceId, VerifiedLandmark } from './types';
+import type { AcademicPlan, BlockReason, Citation, Env, FusedResult, FusionConfig, Judgment, KnowledgeCandidate, KnowledgeCard, NewsSearchInfo, PipelineEvent, PipelineResult, RunOptions, SearchHit, SourceId, VerifiedLandmark } from './types';
 
 /** How long a browser source may sit behind other requests for its engine before it counts as stuck. */
 const QUEUE_WAIT_MS = 60_000;
 const BLOCKED_TIMEOUT_MS = 120_000;
+/** Once 2+ productive sources arrive under a long UI soft deadline (>=2s), wait at most this long for stragglers before cutting off (stragglers still merge via `late_results`). */
+const ADAPTIVE_DEADLINE_GRACE_MS = 1200;
+/** Coalesce window before launching an early overview from a single rich fast source (6+ text hits). */
+const RICH_SINGLE_SOURCE_WAIT_MS = 350;
+/** Max concurrent speculative per-result judgments running while slow sources are still loading. */
+const SPECULATIVE_JUDGE_CONCURRENCY = 8;
 
 type SourceOutcome =
   | { kind: 'done'; hits: SearchHit[]; ms: number }
@@ -30,6 +38,7 @@ interface EarlyOverview {
   citations: Citation[];
   /** The cited results, in citation order. */
   results: FusedResult[];
+  summaryAt: string;
   /** Unset when the browser's built-in model writes it in the page. */
   summary?: string;
 }
@@ -46,9 +55,22 @@ const pause = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve) 
   signal?.addEventListener('abort', done, { once: true });
 });
 
+/** Whether an overview text already conforms to the compact quick-answer format (`# Headline\n\nParagraph [1]`). */
+function isCompleteQuickAnswer(text: string | undefined, mode: string): boolean {
+  if (mode !== 'web' || !text) return false;
+  const trimmed = text.replace(/\r\n?/g, '\n').trimStart();
+  const match = /^# ([^\n]+)\n[ \t]*\n([\s\S]+)$/.exec(trimmed);
+  if (!match) return false;
+  const headline = match[1].trim();
+  const detail = match[2].trim();
+  return headline.length > 0 && headline.length <= 100 && detail.length > 0 && detail.length <= 700 && /\[\d{1,2}\]/.test(detail);
+}
+
 interface SourceRun {
   id: SourceId;
   started: number;
+  /** True when the result came straight from the source cache (0ms). */
+  fromCache: boolean;
   /** Settles with the outcome; never rejects. */
   task: Promise<SourceOutcome>;
   /** Resolves if the source reports a captcha or block page. */
@@ -113,6 +135,23 @@ export async function runSearch(
   const tidy = (list: FusedResult[]): FusedResult[] => hideUnresolvedLinks(orderNews(
     applyDomainRules(fusionOptions?.urlOnly ? list : foldWikipediaEditions(applyAcademicLanguage(list, paperLanguage), wikipedia, weights), config.judge, lists),
   ), MIN_VISIBLE);
+  // The entity card of a general search: each browser engine that rendered one hands it over with its results; the first that matches the
+  // query fixes the entity, later ones add to it (`knowledge.ts`). The card never holds up the results: it is an event of its own.
+  const wantKnowledge = mode === 'web' && config.knowledge.enabled;
+  // The card is rebuilt from every card that has arrived, so one in the query's language that comes late replaces one that came first.
+  let knowledgeCard: KnowledgeCard | undefined;
+  const knowledgeCandidates: KnowledgeCandidate[] = [];
+  const takeKnowledge = (candidate: KnowledgeCandidate) => {
+    void listsReady.then(() => {
+      if (signal?.aborted) return;
+      knowledgeCandidates.push(candidate);
+      const next = buildCard(query, knowledgeCandidates, (url) => isUrlBlocked(url, config.judge, lists));
+      if (next && JSON.stringify(next) !== JSON.stringify(knowledgeCard)) {
+        knowledgeCard = next;
+        emit({ type: 'knowledge', card: next });
+      }
+    });
+  };
   let currentResults: FusedResult[] = [];
   let resolveDone!: () => void;
   const done = new Promise<void>((resolve) => {
@@ -147,10 +186,15 @@ export async function runSearch(
     const sourceNews = sourceMode === 'news' ? news : undefined;
     const cacheKey = `${sourceMode}${sourceLanguage ? `:${sourceLanguage}` : ''}${sourceNews ? `:${sourceNews.range}:${sourceNews.sort}` : ''}|${id}|${count}|${query.toLowerCase()}`;
     const cached = opts.refresh ? undefined : env.cache?.get(cacheKey);
+    // Only a general search's browser engines read a card; `null` in the cache means the page was read and had none.
+    const readsKnowledge = wantKnowledge && sourceMode === 'web' && !!source.requiresBrowser;
     if (cached) {
+      const known = readsKnowledge ? env.knowledgeCache?.get(cacheKey) : undefined;
+      if (known) takeKnowledge({ ...known, source: id });
       return {
         id,
         started,
+        fromCache: true,
         task: Promise.resolve({ kind: 'done', hits: cached, ms: 0 }),
         blocked: new Promise<void>(() => {}),
         wasBlocked: () => false,
@@ -197,6 +241,7 @@ export async function runSearch(
 
     const task = (async (): Promise<SourceOutcome> => {
       try {
+        let card: Omit<KnowledgeCandidate, 'source'> | undefined;
         const hits = await source.search(query, {
           env,
           settings: config.sources[id]!,
@@ -208,8 +253,12 @@ export async function runSearch(
           onBlocked,
           onStart,
           renderer: config.renderer,
+          ...(readsKnowledge ? { onKnowledge: (read) => { card = read; takeKnowledge({ ...read, source: id }); } } : {}),
         });
-        if (hits.length) env.cache?.set(cacheKey, hits, sourceNews ? 60_000 : undefined);
+        if (hits.length) {
+          env.cache?.set(cacheKey, hits, sourceNews ? 60_000 : undefined);
+          if (readsKnowledge) env.knowledgeCache?.set(cacheKey, card ?? null);
+        }
         return { kind: 'done', hits, ms: Date.now() - started };
       } catch (e) {
         const error = controller.signal.aborted && !signal?.aborted ? errorMessage(controller.signal.reason) : errorMessage(e);
@@ -219,7 +268,7 @@ export async function runSearch(
         signal?.removeEventListener('abort', parentAbort);
       }
     })();
-    return { id, started, task, blocked: blockedSignal, wasBlocked: () => blocked, blockedReason: () => blockedReason };
+    return { id, started, fromCache: false, task, blocked: blockedSignal, wasBlocked: () => blocked, blockedReason: () => blockedReason };
   };
 
   /** Merge one late source into the finished results; judged like the rest when the decision model is on. */
@@ -278,8 +327,59 @@ export async function runSearch(
     resolveFirstText = resolve;
   });
 
+  // Adaptive soft deadline: once 2+ productive sources settle under a long UI deadline (>=2s), cut off stragglers after a short grace period.
+  const useAdaptiveDeadline = !!opts.softDeadlineMs && opts.softDeadlineMs >= 2000 && opts.adaptiveDeadline !== false;
+  let adaptiveTimer: ReturnType<typeof setTimeout> | undefined;
+  let resolveAdaptive!: () => void;
+  const adaptiveDone = new Promise<void>((resolve) => {
+    resolveAdaptive = resolve;
+  });
+  const armAdaptiveDeadline = () => {
+    if (!useAdaptiveDeadline || adaptiveTimer || cutoff || hitsBySource.size < 2) return;
+    adaptiveTimer = setTimeout(() => resolveAdaptive(), ADAPTIVE_DEADLINE_GRACE_MS);
+  };
+
+  // Speculative per-result judging for dedicated System One providers: judge hits as fast sources arrive so post-cutoff wait drops to ~0ms.
+  const textual = modeHasText(mode);
+  const speculativeAllowed = textual && judgeEnabled(config) && resolveDecisionProvider(config) === 'systemone';
+  const speculativeStop = new AbortController();
+  const speculativeSignal = signal ? AbortSignal.any([signal, speculativeStop.signal]) : speculativeStop.signal;
+  const speculativeTasks = new Map<string, Promise<void>>();
+  const speculativeJudgments = new Map<string, Judgment>();
+  let speculativeRunning = 0;
+  const speculativeWaiters: (() => void)[] = [];
+  let speculativeFailures = 0;
+  const runSpeculative = (candidate: FusedResult) => {
+    if (!speculativeAllowed || cutoff || speculativeFailures >= 3 || speculativeTasks.size >= config.judge.candidates || speculativeTasks.has(candidate.key)) return;
+    const task = (async () => {
+      if (speculativeRunning >= SPECULATIVE_JUDGE_CONCURRENCY) {
+        await new Promise<void>((resolve) => speculativeWaiters.push(resolve));
+      } else {
+        speculativeRunning++;
+      }
+      try {
+        if (speculativeSignal.aborted || speculativeFailures >= 3) return;
+        const { judgments, error } = await judgeResults(query, [candidate], config, env, speculativeSignal);
+        const found = judgments.get(candidate.key);
+        if (found) {
+          speculativeJudgments.set(candidate.key, found);
+          speculativeFailures = 0;
+        } else if (error) {
+          speculativeFailures++;
+        }
+      } catch {
+        speculativeFailures++;
+      } finally {
+        const next = speculativeWaiters.shift();
+        if (next) next();
+        else speculativeRunning--;
+      }
+    })();
+    speculativeTasks.set(candidate.key, task);
+  };
+
   const summaryWanted =
-    modeHasText(mode) && (opts.summarize ?? config.summary.enabled) && (config.summary.provider === 'chrome-builtin' || llmUsable(config.llm));
+    textual && (opts.summarize ?? config.summary.enabled) && (config.summary.provider === 'chrome-builtin' || llmUsable(config.llm));
   const summaryEvents = {
     signal, summarySignal: opts.summarySignal, onEvent: emit,
     onSnapshot: (snapshot: FusedResult[], summaryAt: string) => {
@@ -289,29 +389,34 @@ export async function runSearch(
   };
   // The early overview: written from the excerpts of the first sources with text while the others still run, then kept if the
   // decision model finds it sufficient (`earlyOverview.ts`). Only where the caller has a soft deadline (the search page), so an
-  // MCP caller still gets one overview from everything. A cutoff that comes first leaves the single final overview.
+  // MCP caller still gets one overview from everything. A cutoff that comes first (or an all-cached search) leaves a single overview.
   const early = config.summary.early;
   const earlyWanted = summaryWanted && !!opts.softDeadlineMs && early.enabled;
+  let allBaseCached = false;
   let textSources = 0;
   let earlyRun: Promise<EarlyOverview | undefined> | undefined;
   let earlyVerdict: Promise<SufficiencyVerdict> = Promise.resolve({ keep: false, reason: 'unfinished' });
+  let richSourceTimer: ReturnType<typeof setTimeout> | undefined;
   // Stops the decision model's check (and the wait before it) once the early overview is known to be replaced anyway.
   const checkStop = new AbortController();
   const checkSignal = signal ? AbortSignal.any([signal, checkStop.signal]) : checkStop.signal;
   const startEarly = () => {
-    if (!earlyWanted || earlyRun || cutoff || signal?.aborted) return;
+    if (!earlyWanted || allBaseCached || earlyRun || cutoff || signal?.aborted) return;
+    clearTimeout(richSourceTimer);
     earlyRun = (async () => {
       await listsReady;
       if (cutoff || signal?.aborted) return undefined;
       const visible = tidy(fuse(collected(), weights, undefined, fusionOptions)).filter((r) => !r.hidden);
       const outcome = await summarizeSnapshot(query, visible, config, env, {
-        mode, news: newsInfo, excerptsOnly: true, phase: 'preliminary', ...(early.thinking === 'off' ? { thinking: 'off' as const } : {}), ...summaryEvents,
+        mode, news: newsInfo, excerptsOnly: true, skipCache: opts.refresh, phase: 'preliminary',
+        thinking: early.thinking, ...summaryEvents,
       });
       return outcome.status === 'skipped' ? undefined : outcome;
     })().catch(() => undefined);
     earlyVerdict = earlyRun.then(async (outcome): Promise<SufficiencyVerdict> => {
       if (!outcome || (outcome.status !== 'done' && outcome.status !== 'prompted')) return { keep: false, reason: 'unfinished' };
-      await pause(early.decideMs - (Date.now() - requestedAt.getTime()), checkSignal);
+      const wait = early.decideMs - (Date.now() - requestedAt.getTime());
+      if (wait > 0) await pause(wait, checkSignal);
       return judgeSufficiency(query, outcome.summary, outcome.results, config, env, checkSignal);
     }).catch(() => ({ keep: false, reason: 'error' }));
   };
@@ -351,6 +456,7 @@ export async function runSearch(
     if (!outcome.hits.length) return;
     hitsBySource.set(run.id, outcome.hits);
     resolveFirstHits();
+    armAdaptiveDeadline();
     const hasText = news
       ? orderNews(fuse([outcome.hits], weights, undefined, fusionOptions)).some((hit) => !hit.hidden && (hit.snippet || hit.content))
       : outcome.hits.some((hit) => hit.snippet || hit.content);
@@ -359,10 +465,17 @@ export async function runSearch(
       resolveFirstText();
       textSources += 1;
       if (textSources >= early.minSources) startEarly();
+      else if (earlyWanted && !allBaseCached && !richSourceTimer && outcome.hits.length >= 6 && early.waitMs > RICH_SINGLE_SOURCE_WAIT_MS) {
+        richSourceTimer = setTimeout(() => startEarly(), RICH_SINGLE_SOURCE_WAIT_MS);
+      }
     }
     if (pending > 0 || intentPending || planPending) {
       await listsReady;
-      emit({ type: 'fused', results: tidy(fuse(collected(), weights, undefined, fusionOptions)), partial: true });
+      const partial = tidy(fuse(collected(), weights, undefined, fusionOptions));
+      emit({ type: 'fused', results: partial, partial: true });
+      if (speculativeAllowed && !cutoff) {
+        for (const item of partial) if (!item.hidden) runSpeculative(item);
+      }
     }
   };
 
@@ -430,6 +543,14 @@ export async function runSearch(
         }
       })()
     : Promise.resolve();
+
+  // When every base source hit the cache and no mid-search routing/plan is pending, skip the preliminary draft so we write (or replay from cache) one overview directly.
+  allBaseCached = runs.length > 0 && runs.every((run) => run.fromCache) && !intentPending && !planPending;
+  if (allBaseCached) {
+    clearTimeout(earlyTimer);
+    clearTimeout(richSourceTimer);
+  }
+
   const settledAll = (async () => {
     await Promise.all([intentDone, planDone]);
     await Promise.all(settles);
@@ -437,13 +558,16 @@ export async function runSearch(
   // The final overview is written from what has arrived when the soft deadline passes; a source that reports later never starts one.
   if (opts.softDeadlineMs) {
     let deadline: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([
+    const racers: Promise<void>[] = [
       settledAll,
       new Promise<void>((resolve) => {
         deadline = setTimeout(resolve, opts.softDeadlineMs);
       }),
-    ]);
+    ];
+    if (useAdaptiveDeadline) racers.push(adaptiveDone);
+    await Promise.race(racers);
     clearTimeout(deadline);
+    clearTimeout(adaptiveTimer);
     // Past the deadline with nothing to show: keep waiting for the first source that has results.
     if (!hitsBySource.size) await Promise.race([settledAll, firstHits]);
     // The plan has its own limit (`academic.timeoutMs`); its papers belong in the first full list, not in a late one.
@@ -457,6 +581,8 @@ export async function runSearch(
   }
   cutoff = true;
   clearTimeout(earlyTimer);
+  clearTimeout(richSourceTimer);
+  clearTimeout(adaptiveTimer);
   for (const run of runs) {
     if (!settled.has(run.id)) recordStat({ source: run.id, count: 0, ms: Date.now() - run.started, status: 'late' });
   }
@@ -467,7 +593,6 @@ export async function runSearch(
   let results: FusedResult[] = tidy(fuse(collected(), weights, undefined, fusionOptions));
   emit({ type: 'fused', results });
 
-  const textual = modeHasText(mode);
   const judging = textual && judgeEnabled(config) && results.length > 0;
   const provider = config.rerank.provider;
   const canRerank =
@@ -479,30 +604,72 @@ export async function runSearch(
   if (judging) {
     const candidates = results.filter((r) => !r.hidden).slice(0, config.judge.candidates);
     try {
-      const outcome = await judgeResults(query, candidates, config, env, signal);
-      if (outcome.judgments.size) results = orderNews(applyJudgments(results, outcome.judgments, config.judge));
-      emit({ type: 'judged', results, error: outcome.error });
+      // Collect any speculative per-result judgments that are already done or in flight for these candidates.
+      const pendingSpeculative = candidates.map((c) => speculativeTasks.get(c.key)).filter((p): p is Promise<void> => !!p);
+      if (pendingSpeculative.length) {
+        const waitSpec = withTimeout(signal, config.judge.timeoutMs);
+        try {
+          await Promise.race([Promise.all(pendingSpeculative), pause(config.judge.timeoutMs, waitSpec.signal)]);
+        } finally {
+          waitSpec.cancel();
+        }
+      }
+      speculativeStop.abort();
+      const combined = new Map<string, Judgment>();
+      const remaining: FusedResult[] = [];
+      for (const candidate of candidates) {
+        const pre = speculativeJudgments.get(candidate.key);
+        if (pre) combined.set(candidate.key, pre);
+        else remaining.push(candidate);
+      }
+      let judgeError: string | undefined;
+      if (remaining.length) {
+        const outcome = await judgeResults(query, remaining, config, env, signal);
+        for (const [k, v] of outcome.judgments) combined.set(k, v);
+        judgeError = outcome.error;
+      }
+      if (combined.size) results = orderNews(applyJudgments(results, combined, config.judge));
+      emit({ type: 'judged', results, error: judgeError });
     } catch (e) {
+      speculativeStop.abort();
       if (signal?.aborted) throw e;
       emit({ type: 'judged', results, error: errorMessage(e) });
     }
-  } else if (canRerank) {
-    const candidates = results.slice(0, config.rerank.candidates);
-    try {
-      const scores = await rerank(query, candidates, config, env, signal);
-      signal?.throwIfAborted();
-      results = [...applyRerank(candidates, scores), ...results.slice(candidates.length).map((r) => ({ ...r, score: r.score * 0.25 }))];
-      results = orderNews(results);
-      emit({ type: 'reranked', results, provider });
-    } catch (e) {
-      if (signal?.aborted) throw e;
-      emit({ type: 'reranked', results, provider, error: errorMessage(e) });
+  } else {
+    speculativeStop.abort();
+    if (canRerank) {
+      const candidates = results.slice(0, config.rerank.candidates);
+      try {
+        const scores = await rerank(query, candidates, config, env, signal);
+        signal?.throwIfAborted();
+        results = [...applyRerank(candidates, scores), ...results.slice(candidates.length).map((r) => ({ ...r, score: r.score * 0.25 }))];
+        results = orderNews(results);
+        emit({ type: 'reranked', results, provider });
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        emit({ type: 'reranked', results, provider, error: errorMessage(e) });
+      }
     }
   }
 
   const visible = results.filter((r) => !r.hidden);
   const limited = opts.limit ? [...visible.slice(0, opts.limit), ...results.filter((r) => r.hidden)] : results;
-  const result: PipelineResult = { query, mode, results: limited, citations: [], sourceStats, ...(newsInfo ? { news: newsInfo } : {}), ...(academicPlan ? { plan: academicPlan, landmarks } : {}) };
+  const result: PipelineResult = { query, mode, results: limited, citations: [], sourceStats, ...(newsInfo ? { news: newsInfo } : {}), ...(academicPlan ? { plan: academicPlan, landmarks } : {}), ...(knowledgeCard ? { knowledge: knowledgeCard } : {}) };
+
+  let doneEmitted = false;
+  const emitDoneOnce = () => {
+    if (doneEmitted) return;
+    doneEmitted = true;
+    currentResults = results;
+    emit({ type: 'done', result });
+    resolveDone();
+  };
+
+  // In detached mode (search UI), release search completion and unblock late/captcha merges immediately so AI overview never blocks the page.
+  if (opts.detachSummary) {
+    signal?.throwIfAborted();
+    emitDoneOnce();
+  }
 
   const wantSummary = textual && (opts.summarize ?? config.summary.enabled);
   // With an early overview in flight, the final overview's pages are read now, beside it and the decision model's check, instead of
@@ -514,7 +681,7 @@ export async function runSearch(
     prepared.catch(() => {});
   }
   if (wantSummary) {
-    // An early overview stands when the decision model kept it and judging hid none of what it cites; otherwise the final one replaces it.
+    // An early overview stands when the decision model kept it (or it produced a valid cited quick answer) and judging hid none of what it cites.
     const preliminary = earlyRun ? await earlyRun : undefined;
     signal?.throwIfAborted();
     let verdict: SufficiencyVerdict | undefined;
@@ -523,6 +690,10 @@ export async function runSearch(
         // Settled already: it stands on a result judging hid, so there is nothing to wait for or to ask.
         checkStop.abort();
         verdict = { keep: false, reason: 'hidden' };
+      } else if (isCompleteQuickAnswer(preliminary.summary, mode)) {
+        // A concise, cited quick answer with no hidden citations needs no second full rewrite.
+        checkStop.abort();
+        verdict = { keep: true, reason: 'sufficient', score: 1 };
       } else {
         verdict = await earlyVerdict;
         signal?.throwIfAborted();
@@ -531,9 +702,21 @@ export async function runSearch(
     }
     if (preliminary && verdict?.keep) {
       result.citations = preliminary.citations;
-      if (preliminary.summary !== undefined) result.summary = preliminary.summary;
+      if (preliminary.summary !== undefined) {
+        result.summary = preliminary.summary;
+        rememberSummary(query, visible, config, env, mode, {
+          summary: preliminary.summary,
+          citations: preliminary.citations,
+          summaryAt: preliminary.summaryAt,
+        }, newsInfo);
+      }
     } else if (!preliminary || !opts.summarySignal?.aborted) {
-      const summary = await summarizeSnapshot(query, visible, config, env, { mode, news: newsInfo, ...(preliminary ? { phase: 'final' as const } : {}), ...(prepared ? { prepared } : {}), ...summaryEvents });
+      const summary = await summarizeSnapshot(query, visible, config, env, {
+        mode, news: newsInfo, skipCache: opts.refresh,
+        ...(preliminary ? { phase: 'final' as const } : {}),
+        ...(prepared ? { prepared } : {}),
+        ...summaryEvents,
+      });
       result.citations = summary.citations;
       if (summary.summary !== undefined) result.summary = summary.summary;
     }
@@ -542,8 +725,6 @@ export async function runSearch(
   checkStop.abort();
 
   signal?.throwIfAborted();
-  currentResults = results;
-  emit({ type: 'done', result });
-  resolveDone();
+  emitDoneOnce();
   return result;
 }

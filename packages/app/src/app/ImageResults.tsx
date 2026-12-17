@@ -6,7 +6,7 @@ import { justifiedRows } from '../lib/justify';
 import { hostOf } from '../lib/results';
 import './resultUx.css';
 
-const GAP = 8;
+const GAP = 12;
 const target = (width: number) => (width < 520 ? 120 : width < 900 ? 160 : 200);
 const ratioOf = (result: FusedResult) => {
   const { width, height } = result.image ?? {};

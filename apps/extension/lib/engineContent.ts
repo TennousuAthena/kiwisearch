@@ -3,14 +3,14 @@ import { browser } from 'wxt/browser';
 import { BROWSER_ENGINES } from '@kiwi-search/core';
 
 /** Coalesce bursts of DOM changes into one check. */
-const CHECK_DEBOUNCE_MS = 120;
+const CHECK_DEBOUNCE_MS = 50;
 /** With fewer results than asked for, wait this long after the last DOM change before taking what is there. */
-const SETTLE_MS = 600;
+const SETTLE_MS = 350;
 const PAGE_TIMEOUT_MS = 12000;
 const BLOCKED_TIMEOUT_MS = 120000;
 
 type Handshake =
-  | { type: 'kiwi:worker!'; engine: SourceId; requestId: string; count: number; mode: SearchMode }
+  | { type: 'kiwi:worker!'; engine: SourceId; requestId: string; count: number; mode: SearchMode; knowledge?: boolean }
   | { type: 'kiwi:not-worker' }
   | undefined;
 
@@ -19,6 +19,7 @@ export async function runEngineContent({ early = false }: { early?: boolean } = 
   const handshake = (await browser.runtime.sendMessage({ type: 'kiwi:worker?' })) as Handshake;
   if (!handshake || handshake.type !== 'kiwi:worker!') return;
   const { engine: engineId, requestId, count, mode } = handshake;
+  const wantsKnowledge = handshake.knowledge === true;
   const engine = BROWSER_ENGINES[engineId as keyof typeof BROWSER_ENGINES];
   if (!engine) return;
 
@@ -41,7 +42,12 @@ export async function runEngineContent({ early = false }: { early?: boolean } = 
   const finish = (hits: Omit<SearchHit, 'source'>[]) => {
     if (finished) return;
     stop();
-    void browser.runtime.sendMessage({ type: 'kiwi:extracted', requestId, hits });
+    // The engine's entity card, read from the same page the results came from, only when the search asked for it (cards switched on, web search).
+    let knowledge: unknown;
+    if (wantsKnowledge) {
+      try { knowledge = engine.extractKnowledge?.(document, location.href) ?? undefined; } catch { /* A card that cannot be read is no card. */ }
+    }
+    void browser.runtime.sendMessage({ type: 'kiwi:extracted', requestId, hits, ...(knowledge ? { knowledge } : {}) });
   };
 
   function scheduleCheck() {
@@ -66,10 +72,13 @@ export async function runEngineContent({ early = false }: { early?: boolean } = 
       return;
     }
     // The site refused the request outright: nothing to solve, so fail now instead of waiting for results that will not come.
-    if (engine.refusedPattern && engine.refusedPattern.test(document.body?.innerText ?? '')) {
-      stop();
-      void browser.runtime.sendMessage({ type: 'kiwi:refused', requestId, text: (document.body?.innerText ?? '').replace(/\s+/g, ' ').slice(0, 160) });
-      return;
+    if (engine.refusedPattern) {
+      const bodyText = document.body?.innerText ?? '';
+      if (engine.refusedPattern.test(bodyText)) {
+        stop();
+        void browser.runtime.sendMessage({ type: 'kiwi:refused', requestId, text: bodyText.replace(/\s+/g, ' ').slice(0, 160) });
+        return;
+      }
     }
     // The ready selector is a cheap test; only run the full extraction once results are rendering.
     if (!document.querySelector(engine.readySelector)) return;

@@ -2,6 +2,7 @@ import { DEFAULT_CONFIG, type FusionConfig, type SourceId } from '@kiwi-search/c
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { browser } from 'wxt/browser';
 import { t } from '@kiwi-search/app/i18n';
+import type { SyncRuntimeMessage } from '@kiwi-search/protocol';
 import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, CircleAlertIcon, GlobeIcon, SearchIcon, SparkleIcon } from '@kiwi-search/app/icons';
 import { KiwiLogo } from '@kiwi-search/app/KiwiLogo';
 import { SourceLogo } from '@kiwi-search/app/SourceLogo';
@@ -22,6 +23,8 @@ import { DefaultSearchSteps } from '../options/DefaultSearchSteps';
 import { EnableSourceDialog } from '../options/EnableSourceDialog';
 import { InterfaceSource } from '../options/InterfaceSource';
 import { LlmFields } from '../options/LlmFields';
+import { Field } from '../options/controls';
+import { sendSyncMessage, SyncJoinForm } from '../options/SyncJoinForm';
 import { useAutosave } from '../options/useAutosave';
 import { SourcesStep, type ProbeState } from './SourcesStep';
 
@@ -41,6 +44,11 @@ export default function OnboardingApp() {
   const [health, setHealth] = useState<SourceHealthMap>({});
   const [loaded, setLoaded] = useState(false);
   const [step, setStep] = useState(0);
+  const [showJoin, setShowJoin] = useState(false);
+  const [joined, setJoined] = useState(false);
+  const [joinBusy, setJoinBusy] = useState(false);
+  const [joinError, setJoinError] = useState('');
+  const [deviceName, setDeviceName] = useState('');
   const [probe, setProbe] = useState<ProbeState>({ status: 'idle' });
   const [results, setResults] = useState<Partial<Record<SourceId, ProbeResult>>>({});
   const [autoOff, setAutoOff] = useState<SourceId[]>([]);
@@ -67,14 +75,63 @@ export default function OnboardingApp() {
       setLoaded(true);
     });
     const stop = watchSourceStatus(setHealth);
-    return () => { stop(); probeRun.current?.abort(); };
+    let active = true;
+    void sendSyncMessage({ type: 'kiwi:sync:status' }).then((reply) => {
+      if (active && reply.ok && reply.status.enabled) setJoined(true);
+    }).catch(() => {});
+    return () => { active = false; stop(); probeRun.current?.abort(); };
   }, []);
 
   const { state: saveState, error: saveError, retry } = useAutosave({ config, bridge }, loaded, async (value, superseded) => {
     if (!baseline.current) return;
+    if (!superseded?.length && JSON.stringify(value) === JSON.stringify(baseline.current)) return;
     await saveSettings(value, baseline.current, superseded);
     baseline.current = value;
   });
+
+  useEffect(() => {
+    if (!loaded || !joined || saveState === 'saving' || saveState === 'error') return;
+    let active = true;
+    let request = 0;
+    const reload = async () => {
+      const serial = ++request;
+      const next = tidyConfig(await loadConfig());
+      if (!active || serial !== request || !baseline.current || configRef.current !== baseline.current.config) return;
+      if (JSON.stringify(next) === JSON.stringify(baseline.current.config)) return;
+      baseline.current = { ...baseline.current, config: next };
+      configRef.current = next;
+      setConfig(next);
+    };
+    const refresh = () => { void reload().catch(() => {}); };
+    const onChanged = (changes: Record<string, unknown>, area: string) => {
+      if (area === 'local' && 'config' in changes) refresh();
+    };
+    browser.storage.onChanged.addListener(onChanged);
+    refresh();
+    return () => {
+      active = false;
+      browser.storage.onChanged.removeListener(onChanged);
+    };
+  }, [joined, loaded, saveState]);
+
+  const handleJoin = async (message: Extract<SyncRuntimeMessage, { type: 'kiwi:sync:join-group' }>) => {
+    setJoinBusy(true);
+    setJoinError('');
+    try {
+      const status = await sendSyncMessage({ type: 'kiwi:sync:status' });
+      if (!status.ok) {
+        setJoinError(t('options.sync.joinFailed'));
+        return;
+      }
+      const reply = status.status.enabled ? status : await sendSyncMessage(message);
+      if (reply.ok) setJoined(true);
+      else setJoinError(reply.error);
+    } catch {
+      setJoinError(t('options.sync.joinFailed'));
+    } finally {
+      setJoinBusy(false);
+    }
+  };
 
   const go = useCallback((next: number) => {
     setStep(next);
@@ -155,22 +212,47 @@ export default function OnboardingApp() {
           {saveState === 'error' && <><CircleAlertIcon /> {t('options.app.saveFailed', { error: saveError })}</>}
         </span>
         {saveState === 'error' && <button type="button" className="btn small" onClick={retry}>{t('options.ux.retrySave')}</button>}
-        {current !== 'start' && <button type="button" className="link-btn ob-skip" onClick={() => void skipAll()}>{t('onboarding.skip')}</button>}
+        {current !== 'start' && <button type="button" className="link-btn ob-skip" disabled={joinBusy} onClick={() => void skipAll()}>{t('onboarding.skip')}</button>}
       </header>
 
       <main className="ob-main">
-        {current === 'welcome' ? (
+        {current === 'welcome' && showJoin ? (
+          <section aria-labelledby="ob-title">
+            <h1 id="ob-title" ref={heading} tabIndex={-1}>{t('onboarding.sync.title')}</h1>
+            {joined ? (
+              <>
+                <p role="status" className="ob-lead">{t('onboarding.sync.joined')}</p>
+                <button type="button" className="btn btn-primary" onClick={() => go(LAST)}>{t('onboarding.next')}<ArrowRightIcon /></button>
+              </>
+            ) : (
+              <>
+                <Field label={t('options.sync.deviceNameLabel')}>
+                  <input value={deviceName} onChange={(event) => setDeviceName(event.target.value)} />
+                </Field>
+                <SyncJoinForm deviceName={deviceName} busy={joinBusy} onJoin={(message) => void handleJoin(message)} />
+                {joinError && <p role="alert">{t('options.sync.errorPrefix', { error: joinError })}</p>}
+              </>
+            )}
+            <button type="button" className="btn" disabled={joinBusy} onClick={() => {
+              setShowJoin(false);
+              setJoinError('');
+              requestAnimationFrame(() => heading.current?.focus());
+            }}><ArrowLeftIcon />{t('onboarding.back')}</button>
+          </section>
+        ) : current === 'welcome' ? (
           <section className="ob-welcome" aria-labelledby="ob-title">
             <h1 id="ob-title" ref={heading} tabIndex={-1}>{t('onboarding.welcome.title')}</h1>
-            <p className="ob-lead">{t('onboarding.welcome.lead')}</p>
             <ul className="ob-points">
-              <li><GlobeIcon /><div><strong>{t('onboarding.welcome.point1Title')}</strong><p>{t('onboarding.welcome.point1')}</p></div></li>
-              <li><SearchIcon /><div><strong>{t('onboarding.welcome.point2Title')}</strong><p>{t('onboarding.welcome.point2')}</p></div></li>
-              <li><SparkleIcon /><div><strong>{t('onboarding.welcome.point3Title')}</strong><p>{t('onboarding.welcome.point3')}</p></div></li>
+              <li><GlobeIcon /><div><strong>{t('onboarding.welcome.point1Title')}</strong></div></li>
+              <li><SearchIcon /><div><strong>{t('onboarding.welcome.point2Title')}</strong></div></li>
+              <li><SparkleIcon /><div><strong>{t('onboarding.welcome.point3Title')}</strong></div></li>
             </ul>
-            <p className="note">{t('onboarding.welcome.privacy')}</p>
             <div className="ob-start">
               <button type="button" className="btn btn-primary ob-big" onClick={() => { go(1); runProbe(); }}>{t('onboarding.welcome.start')}<ArrowRightIcon /></button>
+              <button type="button" className="btn ob-big" onClick={() => {
+                setShowJoin(true);
+                requestAnimationFrame(() => heading.current?.focus());
+              }}>{t('onboarding.sync.title')}</button>
               <p className="note">{t('onboarding.welcome.probeNote')}</p>
             </div>
           </section>
@@ -182,7 +264,6 @@ export default function OnboardingApp() {
             {current === 'sources' && (
               <section aria-labelledby="ob-title">
                 <h1 id="ob-title" ref={heading} tabIndex={-1}>{t('onboarding.sources.title')}</h1>
-                <p className="ob-lead">{t('onboarding.sources.lead')}</p>
                 <SourcesStep config={config} probe={probe} results={results} autoOff={autoOff} onToggle={toggle} onProbe={runProbe} />
                 {nav()}
               </section>
@@ -191,7 +272,6 @@ export default function OnboardingApp() {
             {current === 'login' && (
               <section aria-labelledby="ob-title">
                 <h1 id="ob-title" ref={heading} tabIndex={-1}>{t('onboarding.login.title')}</h1>
-                <p className="ob-lead">{t('onboarding.login.lead')}</p>
                 {platforms.length ? (
                   <ul className="ob-platforms">
                     {platforms.map((id) => {
@@ -215,17 +295,14 @@ export default function OnboardingApp() {
             {current === 'ai' && (
               <section aria-labelledby="ob-title">
                 <h1 id="ob-title" ref={heading} tabIndex={-1}>{t('onboarding.ai.title')}</h1>
-                <p className="ob-lead">{t('onboarding.ai.lead')}</p>
                 <div className="card">
                   <strong className="card-title">{t('onboarding.ai.modelTitle')}</strong>
-                  <p className="card-lead">{t('onboarding.ai.modelLead')}</p>
                   <div className="card-body">
                     <LlmFields value={config.llm} label={t('onboarding.ai.modelTitle')} onChange={(patch) => setConfig((c) => ({ ...c, llm: { ...c.llm, ...patch } }))} />
                   </div>
                 </div>
                 <div className="card">
                   <strong className="card-title">{t('onboarding.ai.decisionTitle')}</strong>
-                  <p className="card-lead">{t('onboarding.ai.decisionLead')}</p>
                   <div className="card-body">
                     <DecisionFields judge={config.judge} onChange={(patch) => setConfig((c) => ({ ...c, judge: { ...c.judge, provider: 'systemone', ...patch } }))} />
                   </div>
@@ -238,7 +315,6 @@ export default function OnboardingApp() {
             {current === 'start' && (
               <section aria-labelledby="ob-title">
                 <h1 id="ob-title" ref={heading} tabIndex={-1}>{t('onboarding.start.title')}</h1>
-                <p className="ob-lead">{t('onboarding.start.lead')}</p>
                 <div className="card">
                   <strong className="card-title">{t('onboarding.start.uiTitle')}</strong>
                   <div className="card-body"><InterfaceSource /></div>

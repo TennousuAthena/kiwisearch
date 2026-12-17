@@ -22,9 +22,24 @@ const MAX_PARALLEL = 4;
 const PRUNE_EVERY = 40;
 
 const pending = new Map<string, Promise<string | null>>();
+/** In-memory LRU mirror of recent favicon hits/misses to skip `storage.local.get` IPC on repeated searches. */
+const memory = new Map<string, Entry>();
+/** Tracks known storage keys & timestamps so pruning avoids reading megabytes of blocklists with `storage.local.get(null)` when already indexed. */
+const knownAt = new Map<string, number>();
+let indexed = false;
 let running = 0;
 const waiting: (() => void)[] = [];
 let writes = 0;
+
+function isFresh(entry: Entry, now = Date.now()): boolean {
+  return now - entry.at < (entry.src ? HIT_TTL_MS : MISS_TTL_MS);
+}
+
+function memoSet(host: string, entry: Entry): void {
+  memory.delete(host);
+  memory.set(host, entry);
+  if (memory.size > MAX_ENTRIES) memory.delete(memory.keys().next().value as string);
+}
 
 /** At most `MAX_PARALLEL` site requests at once: a results page can ask for twenty hosts in the same moment. */
 async function limited<T>(work: () => Promise<T>): Promise<T> {
@@ -73,22 +88,42 @@ async function browserIcon(host: string): Promise<string | null> {
   }
 }
 
-async function remember(key: string, entry: Entry): Promise<void> {
+async function remember(host: string, key: string, entry: Entry): Promise<void> {
+  memoSet(host, entry);
+  knownAt.set(key, entry.at);
   await browser.storage.local.set({ [key]: entry });
   if (++writes % PRUNE_EVERY !== 0) return;
-  const all = (await browser.storage.local.get(null)) as Record<string, unknown>;
-  const keys = Object.keys(all).filter((name) => name.startsWith(PREFIX));
-  if (keys.length <= MAX_ENTRIES) return;
-  keys.sort((a, b) => ((all[a] as Entry).at ?? 0) - ((all[b] as Entry).at ?? 0));
-  await browser.storage.local.remove(keys.slice(0, keys.length - KEEP_ENTRIES));
+  if (!indexed) {
+    const all = (await browser.storage.local.get(null)) as Record<string, unknown>;
+    for (const [name, value] of Object.entries(all)) {
+      if (name.startsWith(PREFIX) && value && typeof value === 'object') {
+        knownAt.set(name, (value as Entry).at ?? 0);
+      }
+    }
+    indexed = true;
+  }
+  if (knownAt.size <= MAX_ENTRIES) return;
+  const keys = [...knownAt.entries()].sort((a, b) => a[1] - b[1]).map(([name]) => name);
+  const drop = keys.slice(0, keys.length - KEEP_ENTRIES);
+  for (const name of drop) {
+    knownAt.delete(name);
+    memory.delete(name.slice(PREFIX.length));
+  }
+  await browser.storage.local.remove(drop);
 }
 
 async function resolveHost(host: string): Promise<string | null> {
+  const cached = memory.get(host);
+  if (cached && isFresh(cached)) return cached.src;
   const key = PREFIX + host;
   const saved = ((await browser.storage.local.get(key)) as Record<string, Entry | undefined>)[key];
-  if (saved && Date.now() - saved.at < (saved.src ? HIT_TTL_MS : MISS_TTL_MS)) return saved.src;
+  if (saved && isFresh(saved)) {
+    memoSet(host, saved);
+    knownAt.set(key, saved.at);
+    return saved.src;
+  }
   const src = (await browserIcon(host)) ?? (await limited(() => fetchSiteIcon(host)));
-  await remember(key, { src, at: Date.now() }).catch(() => {});
+  await remember(host, key, { src, at: Date.now() }).catch(() => {});
   return src;
 }
 

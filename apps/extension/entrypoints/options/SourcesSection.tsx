@@ -110,7 +110,6 @@ export function SourcesSection({ config, health, onUpdate, onSetEnabled, onConfi
           <SourceLogo id={id} />
           <div className="source-name">
             <label htmlFor={`source-switch-${id}`}><strong>{label}</strong></label>
-            <span>{t(`source.blurb.${id}`)}</span>
           </div>
           <div className="source-side">
             {badge && <Badge badge={badge} onAction={(action) => (action === 'key' ? toggleOpen(id, true) : void openFor(id, action))} />}
@@ -173,7 +172,6 @@ export function SourcesSection({ config, health, onUpdate, onSetEnabled, onConfi
       </div>
       <p className="note" role="status">{t('options.ux.sourceCount', { count: visibleCount })}</p>
       {presetFeedback && <p className="note" role="status">{presetFeedback}</p>}
-      {filtered && <p className="note">{t('options.ux.filteredPresets')}</p>}
       {!visibleCount && <div className="sources-empty"><p>{t('options.ux.sourceEmpty')}</p><button type="button" className="btn" onClick={() => { setQuery(''); setFilter('all'); }}>{t('options.ux.clearSourceFilter')}</button></div>}
       {GROUPS.map((group) => {
         const ids = sourcesInGroup(group.id).filter(matches);
@@ -188,7 +186,6 @@ export function SourcesSection({ config, health, onUpdate, onSetEnabled, onConfi
               </span>
               {!filtered && <Presets group={group.id} ids={ids} enabled={enabled} onSetEnabled={(changes) => applyPreset(group.id, changes)} undo={presetUndo[group.id] ? () => restorePreset(group.id) : undefined} />}
             </div>
-            <p className="note">{t(`group.${group.id}.lead`)}</p>
             <ul className="sources">{ids.map(row)}</ul>
             {group.id === 'community' && (
               <p className="note">

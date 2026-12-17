@@ -1,4 +1,4 @@
-import type { AcademicPlan, BlockReason, Citation, FusedResult, IntentSuggestion, NewsSearchInfo, PipelineEvent, PipelineResult, SearchMode, SourceId, VerifiedLandmark } from '@kiwi-search/core';
+import type { AcademicPlan, BlockReason, Citation, FusedResult, IntentSuggestion, KnowledgeCard, NewsSearchInfo, PipelineEvent, PipelineResult, SearchMode, SourceId, VerifiedLandmark } from '@kiwi-search/core';
 import { newsEvidence } from './news';
 
 export type SummaryStatus = 'idle' | 'loading' | 'starting' | 'streaming' | 'done' | 'error' | 'stopped';
@@ -30,6 +30,8 @@ export interface SearchState {
   plan?: AcademicPlan;
   landmarks: VerifiedLandmark[];
   planError?: string;
+  /** General search: the entity card the engines' pages showed, once one matched the query. Never removed by a later event, so what the reader started on stays. */
+  knowledge?: KnowledgeCard;
   citations: Citation[];
   summary: string;
   summaryStatus: SummaryStatus;
@@ -143,6 +145,9 @@ export function reduce(s: SearchState, e: PipelineEvent, now = Date.now()): Sear
       return { ...s, plan: e.plan, landmarks: e.landmarks, planError: e.error };
     case 'judged':
       return { ...s, results: e.results, judgeError: e.error, summaryStale: staleFor(s, e.results) };
+    case 'knowledge':
+      // The pipeline rebuilds the card from every engine's card each time one arrives and keeps it about the query's entity, so the latest one is the card.
+      return { ...s, knowledge: e.card };
     case 'summary_start':
       if (e.phase === 'final' && showsEarly(s)) {
         return { ...s, summaryStatus: summaryBusy(s.summaryStatus) ? 'done' : s.summaryStatus, summaryUpdateError: undefined,
@@ -163,7 +168,7 @@ export function reduce(s: SearchState, e: PipelineEvent, now = Date.now()): Sear
     case 'summary_checked':
       return e.keep && s.summaryPhase === 'preliminary' ? { ...s, summaryPhase: 'kept' } : s;
     case 'done':
-      return { ...s, stage: 'done', outcome: 'complete', finishedAt: now, results: s.results.length ? s.results : e.result.results,
+      return { ...s, stage: 'done', outcome: 'complete', finishedAt: now, results: s.results.length ? s.results : e.result.results, knowledge: s.knowledge ?? e.result.knowledge,
         news: e.result.news ? { ...e.result.news, ...(s.summaryAt ? { summaryAt: s.summaryAt } : {}) } : s.news,
         sourceStats: e.result.sourceStats, sourceErrors: { ...s.sourceErrors, ...Object.fromEntries(e.result.sourceStats.filter((item) => item.error).map((item) => [item.source, item.error!])) } };
     // The extension and the website are updated separately: an event added in a newer extension is not an error in an older page.

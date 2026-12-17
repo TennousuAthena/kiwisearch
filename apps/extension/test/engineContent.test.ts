@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mock = vi.hoisted(() => ({ send: vi.fn(), extract: vi.fn() }));
+const mock = vi.hoisted(() => ({ send: vi.fn(), extract: vi.fn(), knowledge: vi.fn() }));
 vi.mock('wxt/browser', () => ({ browser: { runtime: { sendMessage: mock.send } } }));
 vi.mock('@kiwi-search/core', () => ({ BROWSER_ENGINES: { amazon: {
-  readySelector: '#ready', blockedSelector: '#blocked', loginSelector: '#login', minTimeoutMs: 60_000, extract: mock.extract,
+  readySelector: '#ready', blockedSelector: '#blocked', loginSelector: '#login', minTimeoutMs: 60_000, extract: mock.extract, extractKnowledge: mock.knowledge,
 } } }));
 import { runEngineContent } from '../lib/engineContent';
 
@@ -83,5 +83,50 @@ describe('shopping content startup', () => {
     change();
     await vi.advanceTimersByTimeAsync(720);
     expect(extracted()).toHaveLength(1);
+  });
+});
+
+describe('the engine page\'s entity card', () => {
+  const card = { title: 'Ada Lovelace', facts: [{ label: 'Born', value: '1815' }], pageUrl: 'https://www.amazon.com/s?k=coffee' };
+  const asked = (knowledge: boolean) => mock.send.mockImplementation(async ({ type }) => type === 'kiwi:worker?'
+    ? { type: 'kiwi:worker!', engine: 'amazon', requestId: 'request', count: 1, mode: 'web', ...(knowledge ? { knowledge: true } : {}) } : { ok: true });
+
+  it('is read from the page with the results and sent in the same message, when the search asked for it', async () => {
+    asked(true);
+    ready = true;
+    mock.knowledge.mockReturnValue(card);
+    Object.assign(document, { documentElement: {} });
+    await runEngineContent();
+    expect(extracted()).toHaveLength(1);
+    expect(extracted()[0][0].knowledge).toEqual(card);
+    expect(mock.knowledge).toHaveBeenCalledWith(document, 'https://www.amazon.com/s?k=coffee');
+  });
+
+  it('is not read at all when the search did not ask for it', async () => {
+    asked(false);
+    ready = true;
+    mock.knowledge.mockReturnValue(card);
+    Object.assign(document, { documentElement: {} });
+    await runEngineContent();
+    expect(extracted()).toHaveLength(1);
+    expect('knowledge' in extracted()[0][0]).toBe(false);
+    expect(mock.knowledge).not.toHaveBeenCalled();
+  });
+
+  it('sends the results alone when the page has no card or the reader throws', async () => {
+    asked(true);
+    ready = true;
+    Object.assign(document, { documentElement: {} });
+    mock.knowledge.mockReturnValue(null);
+    await runEngineContent();
+    expect('knowledge' in extracted()[0][0]).toBe(false);
+    vi.clearAllMocks();
+    asked(true);
+    mock.extract.mockImplementation(() => [{ url: 'https://www.amazon.com/dp/B005EPRFKO', title: 'Product', snippet: '', rank: 1 }]);
+    mock.knowledge.mockImplementation(() => { throw new Error('markup changed'); });
+    await runEngineContent();
+    expect(extracted()).toHaveLength(1);
+    expect(extracted()[0][0].hits).toHaveLength(1);
+    expect('knowledge' in extracted()[0][0]).toBe(false);
   });
 });

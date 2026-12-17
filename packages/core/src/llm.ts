@@ -1,4 +1,8 @@
 import { HttpError } from './http';
+import { assertLlmRequestOrigin, llmAuthHeaders, llmEndpoint } from './llmEndpoints';
+import { llmRequestBody, llmResponseText, llmStreamHasActivity, THINKING_OFF_BY_FORMAT } from './llmFormats';
+import { llmApiFormat, resolveLlmSettings } from './llmProfiles';
+import { isLocalUrl } from './url';
 import type { FetchLike, LlmSettings } from './types';
 
 export interface ChatMessage {
@@ -6,67 +10,28 @@ export interface ChatMessage {
   content: string;
 }
 
-function endpoint(settings: LlmSettings): string {
-  return settings.baseUrl.replace(/\/+$/, '') + '/chat/completions';
-}
+export class InvalidLlmResponseError extends Error {}
 
 export function llmConfigured(settings: LlmSettings | undefined): boolean {
+  if (settings) settings = resolveLlmSettings(settings);
   return !!settings?.baseUrl && !!settings.model;
-}
-
-const LOCAL_HOST = /^(localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
-
-/** A server on this machine (Ollama, a self-hosted service): it needs no key. */
-export function isLocalUrl(url: string): boolean {
-  try {
-    return LOCAL_HOST.test(new URL(url).hostname);
-  } catch {
-    return false;
-  }
 }
 
 /** Callable as configured: needs a key unless it points at a local server such as Ollama. */
 export function llmUsable(settings: LlmSettings | undefined): boolean {
+  if (settings) settings = resolveLlmSettings(settings);
   if (!settings || !llmConfigured(settings)) return false;
   return !!settings.apiKey || isLocalUrl(settings.baseUrl);
 }
 
-export async function chat(
-  fetch: FetchLike,
-  settings: LlmSettings,
-  messages: ChatMessage[],
-  opts: { signal?: AbortSignal; temperature?: number; json?: boolean } = {},
-): Promise<string> {
-  const res = await fetch(endpoint(settings), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(settings.apiKey ? { Authorization: `Bearer ${settings.apiKey}` } : {}) },
-    body: JSON.stringify({
-      model: settings.model,
-      messages,
-      temperature: opts.temperature ?? 0,
-      stream: false,
-      ...(opts.json ? { response_format: { type: 'json_object' } } : {}),
-    }),
-    signal: opts.signal,
-  });
-  if (!res.ok) throw new HttpError(res.status, `LLM HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  const data = (await res.json()) as { choices: { message: { content: string } }[] };
-  return data.choices[0]?.message?.content ?? '';
-}
-
 /**
- * Ways to ask a chat model not to think before it answers, strongest first. Providers differ: some gateways take
+ * Ways to ask a chat-completions model not to think before it answers, strongest first. Providers differ: some gateways take
  * `reasoning_effort: 'none'` (and ignore `thinking`), DeepSeek's own API takes `thinking: {type: 'disabled'}`, and one that knows
  * neither either ignores the fields or answers 400/422, which moves the request one step down.
  */
-export const THINKING_OFF: Record<string, unknown>[] = [
-  { reasoning_effort: 'none', thinking: { type: 'disabled' } },
-  { reasoning_effort: 'none' },
-  { thinking: { type: 'disabled' } },
-  {},
-];
+export const THINKING_OFF: Record<string, unknown>[] = THINKING_OFF_BY_FORMAT['chat-completions'];
 
-/** Which step of `THINKING_OFF` an endpoint and model accepted, for as long as the worker lives. */
+/** Which step of `THINKING_OFF_BY_FORMAT[format]` an endpoint, format and model accepted, for as long as the worker lives. */
 const streamQuirks = new Map<string, number>();
 
 /** Forget what the endpoints taught us. Only tests need it. */
@@ -74,36 +39,83 @@ export function forgetStreamQuirks(): void {
   streamQuirks.clear();
 }
 
+const JSON_MODE_REFUSAL = /response_format|json_object|responseMimeType/i;
+
+export async function chat(
+  fetch: FetchLike,
+  settings: LlmSettings,
+  messages: ChatMessage[],
+  opts: { signal?: AbortSignal; temperature?: number; json?: boolean; thinking?: 'off' } = {},
+): Promise<string> {
+  settings = resolveLlmSettings(settings);
+  const format = llmApiFormat(settings.apiFormat);
+  const url = llmEndpoint(settings.baseUrl, format, settings.model, false);
+  const disableThinking = opts.thinking === 'off';
+  const ladder = disableThinking ? THINKING_OFF_BY_FORMAT[format] : [{}];
+  const last = ladder.length - 1;
+  const quirkKey = `${format}\n${settings.baseUrl}\n${settings.model}`;
+  let rung = disableThinking ? Math.min(streamQuirks.get(quirkKey) ?? 0, last) : 0;
+  let res: Response;
+  for (;;) {
+    assertLlmRequestOrigin(settings.baseUrl, url);
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...llmAuthHeaders(settings.apiKey, format) },
+      body: JSON.stringify(llmRequestBody(format, settings.model, messages, { stream: false, temperature: opts.temperature ?? 0, json: opts.json, extra: ladder[rung] })),
+      redirect: 'error',
+      signal: opts.signal,
+    });
+    if (res.ok) break;
+    const text = (await res.text()).slice(0, 300);
+    if (![400, 422].includes(res.status) || rung >= last || opts.signal?.aborted || (opts.json && JSON_MODE_REFUSAL.test(text))) {
+      throw new HttpError(res.status, `LLM HTTP ${res.status}: ${text}`);
+    }
+    rung++;
+  }
+  if (disableThinking) streamQuirks.set(quirkKey, rung);
+  const data: unknown = await res.json().catch((error: unknown) => {
+    if (error instanceof SyntaxError) throw new InvalidLlmResponseError('LLM response is not valid JSON', { cause: error });
+    throw error;
+  });
+  return llmResponseText(format, data, false);
+}
+
 export interface StreamOptions {
   signal?: AbortSignal;
   temperature?: number;
-  /** Ask the model not to think first (see `THINKING_OFF`). */
+  /** Ask the model not to think first (see `THINKING_OFF_BY_FORMAT`). */
   thinking?: 'off';
-  /** Called for every event the server sends, text or not: the request is under way (see `chatStreamHedged`). */
+  /** Called when the server sends a real generation event (text or reasoning delta): the request is under way (see `chatStreamHedged`). */
   onActivity?: () => void;
 }
 
-/** Streams an OpenAI-compatible chat completion, yielding content deltas. */
+/** Streams a model response, yielding text deltas. */
 export async function* chatStream(
   fetch: FetchLike,
   settings: LlmSettings,
   messages: ChatMessage[],
   opts: StreamOptions = {},
 ): AsyncGenerator<string> {
-  const ladder = opts.thinking === 'off' ? THINKING_OFF : [{}];
+  settings = resolveLlmSettings(settings);
+  const format = llmApiFormat(settings.apiFormat);
+  const disableThinking = opts.thinking === 'off';
+  const ladder = disableThinking ? THINKING_OFF_BY_FORMAT[format] : [{}];
   const last = ladder.length - 1;
-  const quirkKey = `${settings.baseUrl}\n${settings.model}`;
-  let rung = opts.thinking === 'off' ? Math.min(streamQuirks.get(quirkKey) ?? 0, last) : 0;
+  const quirkKey = `${format}\n${settings.baseUrl}\n${settings.model}`;
+  let rung = disableThinking ? Math.min(streamQuirks.get(quirkKey) ?? 0, last) : 0;
   let res: Response;
+  const url = llmEndpoint(settings.baseUrl, format, settings.model, true);
   for (;;) {
-    res = await fetch(endpoint(settings), {
+    assertLlmRequestOrigin(settings.baseUrl, url);
+    res = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
-        ...(settings.apiKey ? { Authorization: `Bearer ${settings.apiKey}` } : {}),
+        ...llmAuthHeaders(settings.apiKey, format),
       },
-      body: JSON.stringify({ model: settings.model, messages, temperature: opts.temperature ?? 0.3, stream: true, ...ladder[rung] }),
+      body: JSON.stringify(llmRequestBody(format, settings.model, messages, { stream: true, temperature: opts.temperature ?? 0.3, extra: ladder[rung] })),
+      redirect: 'error',
       signal: opts.signal,
     });
     if (res.ok && res.body) break;
@@ -112,7 +124,7 @@ export async function* chatStream(
     await res.body?.cancel().catch(() => {});
     rung++;
   }
-  if (opts.thinking === 'off') streamQuirks.set(quirkKey, rung);
+  if (disableThinking) streamQuirks.set(quirkKey, rung);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buf = '';
@@ -121,12 +133,10 @@ export async function* chatStream(
     if (!trimmed.startsWith('data:')) return {};
     const payload = trimmed.slice(5).trim();
     if (payload === '[DONE]') return { done: true };
-    try {
-      const json = JSON.parse(payload) as { choices?: { delta?: { content?: string } }[] };
-      return { delta: json.choices?.[0]?.delta?.content, active: true };
-    } catch {
-      return {};
-    }
+    let json: unknown;
+    try { json = JSON.parse(payload); } catch { return {}; }
+    const delta = llmResponseText(format, json, true);
+    return { delta, active: llmStreamHasActivity(format, json, delta) };
   };
   for (;;) {
     const { done, value } = await reader.read();
@@ -154,7 +164,7 @@ export async function* chatStream(
  * `chatStream`, with a second identical request when the first has sent nothing at all `hedgeAfterMs` after it started: a slow
  * answer from a shared gateway is usually that one request waiting, not the model working (measured on the overview model: the
  * same tiny prompt took 1.2 to 33 s to its first byte), so the next request often beats it. Whichever sends an event first
- * (reasoning counts, so a model that is thinking is not hedged) is used from then on and the other is aborted; their text is
+ * (reasoning counts, so a model that is thinking is not hedged; empty keepalive chunks do not count) is used from then on and the other is aborted; their text is
  * never mixed. A request that fails before the hedge starts fails the call, as without hedging; once both are in flight, one
  * failing leaves the other. Never for a server on this machine, where a slow start is the model reading the prompt and a second
  * copy would only queue behind it. `hedgeAfterMs` 0 is plain `chatStream`.
@@ -165,6 +175,7 @@ export async function* chatStreamHedged(
   messages: ChatMessage[],
   opts: StreamOptions & { hedgeAfterMs?: number } = {},
 ): AsyncGenerator<string> {
+  settings = resolveLlmSettings(settings);
   const { hedgeAfterMs, ...streamOpts } = opts;
   if (!hedgeAfterMs || hedgeAfterMs <= 0 || isLocalUrl(settings.baseUrl)) {
     yield* chatStream(fetch, settings, messages, streamOpts);
@@ -175,7 +186,7 @@ export async function* chatStreamHedged(
     iter: AsyncGenerator<string>;
     /** The first read: settles with the first text, the end of the stream, or its failure. */
     first: Promise<IteratorResult<string>>;
-    /** Resolves when the server sends its first event. */
+    /** Resolves when the server sends its first real event. */
     started: Promise<void>;
   }
   const attempts: Attempt[] = [];

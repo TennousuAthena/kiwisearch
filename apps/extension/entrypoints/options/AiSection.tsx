@@ -75,7 +75,7 @@ export function AiSection({ config, onChange }: Props) {
       <div className="card">
         <strong className="card-title">{t('options.ai.decisionTitle')}</strong>
         <div className="card-body">
-          <Segmented label={t('options.ai.providerLabel')} value={provider} options={PROVIDERS.map((value) => ({ value, label: t(`options.ai.provider.${value}`) }))} onChange={(next) => setJudge({ provider: next })} />
+          <Segmented stacked="narrow" label={t('options.ai.providerLabel')} value={provider} options={PROVIDERS.map((value) => ({ value, label: t(`options.ai.provider.${value}`) }))} onChange={(next) => setJudge({ provider: next })} />
 
           {provider === 'systemone' && !dedicatedReady && (
             <p className="notice" role="status">

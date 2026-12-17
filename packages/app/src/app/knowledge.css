@@ -1,0 +1,24 @@
+/* The entity card above the overview in the right-hand column. Neutral surface and a hairline, so it reads as reference material next
+   to the overview's tinted card; no colour but the text's. Folded to the first lines, opened by the toggle (which only exists when the fold hides something). */
+.kcard { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; padding: 1.25rem 1.5rem; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--surface); }
+.kcard-title { margin: 0; color: var(--fg); font-size: 1.25rem; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; text-wrap: balance; }
+.kcard-subtitle { margin: -0.5rem 0 0; color: var(--fg-2); font-size: 0.875rem; overflow-wrap: anywhere; }
+.kcard-description { margin: 0; color: var(--fg); font-size: 0.9375rem; line-height: 1.6; overflow-wrap: anywhere; }
+.kcard:not(.open) .kcard-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.kcard-from { display: flex; gap: 0.5rem; margin: -0.25rem 0 0; color: var(--fg-3); font-size: 0.8125rem; }
+.kcard-from a { color: var(--fg-2); text-decoration: underline; text-underline-offset: 0.2em; }
+.kcard-facts { display: flex; flex-direction: column; margin: 0; border-top: 1px solid var(--border); }
+.kcard-fact { display: grid; grid-template-columns: minmax(5rem, 30%) 1fr; gap: 0.75rem; padding: 0.5rem 0; border-bottom: 1px solid var(--border); font-size: 0.875rem; line-height: 1.5; }
+.kcard-fact:last-child { border-bottom: 0; }
+.kcard-fact dt { color: var(--fg-3); overflow-wrap: anywhere; }
+.kcard-fact dd { margin: 0; color: var(--fg); overflow-wrap: anywhere; }
+.kcard:not(.open) .kcard-fact:nth-child(n + 3) { display: none; }
+.kcard-foot { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.kcard-pages { display: flex; align-items: center; gap: 0.25rem; margin: 0; padding: 0; list-style: none; }
+.kcard-pages a { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; border-radius: 50%; }
+.kcard-pages a:hover { background: var(--surface-2); }
+/* Beside the results there is more room than stacked above them, but not for the whole card: the overview below it has to be in view. */
+@media (min-width: 80rem) {
+  .kcard:not(.open) .kcard-description { -webkit-line-clamp: 4; }
+  .kcard:not(.open) .kcard-fact:nth-child(-n + 4) { display: grid; }
+}

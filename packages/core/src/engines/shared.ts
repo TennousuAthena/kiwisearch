@@ -36,9 +36,10 @@ export function makeBrowserSource(engine: BrowserEngine): SearchSource {
     requiresKey: false,
     requiresBrowser: true,
     minTimeoutMs: engine.minTimeoutMs,
-    async search(query, { env, mode, language, news, count, signal, onBlocked, onStart, renderer }) {
+    async search(query, { env, mode, language, news, count, signal, onBlocked, onStart, renderer, onKnowledge }) {
       if (!env.runBrowserEngine) throw new Error(`${engine.label} needs the browser extension`);
-      const hits = await env.runBrowserEngine(engine, query, { mode, language, news, count, signal, onBlocked, onStart, renderer });
+      // Asked for a card only from an engine that has a reader for it.
+      const hits = await env.runBrowserEngine(engine, query, { mode, language, news, count, signal, onBlocked, onStart, renderer, ...(onKnowledge && engine.extractKnowledge ? { onKnowledge } : {}) });
       const resolved = engine.resolve ? await engine.resolve(hits, { fetch: env.fetch, signal, redirectTarget: env.redirectTarget }) : hits;
       return resolved.slice(0, count).map((hit, index): SearchHit => ({ ...hit, source: engine.id, rank: index + 1 }));
     },

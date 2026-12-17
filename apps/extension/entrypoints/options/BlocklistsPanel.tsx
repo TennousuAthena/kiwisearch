@@ -157,7 +157,7 @@ export function BlocklistsPanel({ config, meta, onChange }: Props) {
           <Field
             label={t('options.blocklist.customLabel')}
             wide
-            hint={summary || t('options.blocklist.customHint')}
+            hint={summary}
           >
             <textarea
               className="rules-text"
@@ -172,7 +172,6 @@ export function BlocklistsPanel({ config, meta, onChange }: Props) {
           <details className="inline-details">
             <summary>{t('options.blocklist.syntaxSummary')}</summary>
             <pre className="protocol">{raw('options.blocklist.syntax.raw')}</pre>
-            <p className="note">{t('options.blocklist.syntaxNote')}</p>
           </details>
         </div>
       </div>

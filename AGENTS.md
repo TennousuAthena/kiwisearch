@@ -56,6 +56,7 @@ Read the matching file in `docs/internals/` before changing that area. They are 
 | [sources.md](docs/internals/sources.md) | registry, browser and API engines, Exa, Brave, adding a source | add or fix a source or engine |
 | [config-and-storage.md](docs/internals/config-and-storage.md) | config version, migrations, storage keys, options page | add a setting or migrate stored config |
 | [extension-runtime.md](docs/internals/extension-runtime.md) | service worker, worker tabs, content script, captcha and login handling | touch `background.ts`, `tabRenderer.ts` or `engines.content.ts` |
+| [knowledge-cards.md](docs/internals/knowledge-cards.md) | the entity card beside the results: engine readers, the query check and merge rules, the page, what was captured and checked | work on the entity card, `engines/knowledge.ts`, `knowledge.ts` or `KnowledgeCard.tsx` |
 | [newtab-page.md](docs/internals/newtab-page.md) | page session and reducer, source marks, site icons | touch `packages/app/src/app/` |
 | [interface-text.md](docs/internals/interface-text.md) | message catalogs, `t()`, the guard tests | add or change any text the user sees |
 | [web-app.md](docs/internals/web-app.md) | the website, the extension's own interface, the page-to-extension bridge, the search URL, interface source, what was checked | touch `packages/app`, `apps/web`, `packages/protocol` or the search address |

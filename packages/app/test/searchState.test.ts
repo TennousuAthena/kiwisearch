@@ -1,4 +1,4 @@
-import type { FusedResult, PipelineEvent, PipelineResult } from '@kiwi-search/core';
+import type { FusedResult, KnowledgeCard, PipelineEvent, PipelineResult } from '@kiwi-search/core';
 import { describe, expect, it } from 'vitest';
 import { emptyState, firstBlocked, lateSourcesAfterDone, reduce, type SearchState } from '../src/lib/searchState';
 
@@ -198,5 +198,39 @@ describe('search state reducer', () => {
     ], state);
     expect(state.summaryStale).toBe(false);
     expect(run([{ type: 'late_results', source: 'google', results: [{ ...a, snippet: 'New reporting detail' }, b] }], state).summaryStale).toBe(true);
+  });
+});
+
+describe('the entity card in the search state', () => {
+  const card = (title: string, extra: Partial<KnowledgeCard> = {}): KnowledgeCard => ({ title, facts: [{ label: 'Born', value: '1815' }], sources: [{ source: 'google', pageUrl: 'https://www.google.com/search?q=x' }], ...extra });
+
+  it('starts empty, takes the card whole each time it changes, and keeps it through done', () => {
+    expect(emptyState('q', 'web').knowledge).toBeUndefined();
+    let state = run([{ type: 'knowledge', card: card('Ada Lovelace') }]);
+    expect(state.knowledge?.title).toBe('Ada Lovelace');
+    state = run([{ type: 'knowledge', card: card('Ada Lovelace', { description: 'An English mathematician.' }) }], state);
+    expect(state.knowledge?.description).toBe('An English mathematician.');
+    state = run([done([result('a')])], state);
+    expect(state.knowledge?.description).toBe('An English mathematician.');
+    expect(state.stage).toBe('done');
+  });
+
+  it('takes the latest card whole: a card in the query\'s language replaces an earlier one', () => {
+    const state = run([
+      { type: 'knowledge', card: card('清华大学', { description: 'Tsinghua University is a public research university.' }) },
+      { type: 'knowledge', card: card('清华大学', { description: '清华大学，简称清华，是一所公立综合研究型大学。' }) },
+    ]);
+    expect(state.knowledge?.description).toBe('清华大学，简称清华，是一所公立综合研究型大学。');
+  });
+
+  it('takes the card a finished search carries when none arrived as an event', () => {
+    const finished: PipelineEvent = { type: 'done', result: { query: 'q', mode: 'web', results: [], citations: [], sourceStats: [], knowledge: card('Ada Lovelace') } };
+    expect(run([finished]).knowledge?.title).toBe('Ada Lovelace');
+  });
+
+  it('does not clear the overview or the results', () => {
+    const state = run([{ type: 'fused', results: [result('a')] }, { type: 'summary_start', citations: [], phase: 'preliminary' }, { type: 'knowledge', card: card('Ada Lovelace') }]);
+    expect(state.results).toHaveLength(1);
+    expect(state.summaryStatus).toBe('loading');
   });
 });

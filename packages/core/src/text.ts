@@ -16,9 +16,14 @@ export function decodeEntities(s: string): string {
     .replace(/&amp;/g, '&');
 }
 
+const STRIP_HEAVY_TAGS = /<(script|style|noscript|svg|template)\b[^>]*>[\s\S]*?<\/\1>|<!--[\s\S]*?-->/gi;
+
 /** Rough readable-text extraction from an HTML page. */
 export function htmlToText(html: string, maxChars = 8000): { title: string; text: string } {
-  const root = parse(html, { blockTextElements: { script: false, style: false, noscript: false } });
+  // Strip bulky non-readable blocks before building a DOM tree so 300KB+ pages parse in ~1ms instead of tens of ms.
+  const cleaned = html.replace(STRIP_HEAVY_TAGS, '');
+  const capped = cleaned.length > Math.max(maxChars * 32, 200_000) ? cleaned.slice(0, Math.max(maxChars * 32, 200_000)) : cleaned;
+  const root = parse(capped, { blockTextElements: { script: false, style: false, noscript: false } });
   const title = root.querySelector('title')?.text.trim() ?? '';
   root
     .querySelectorAll('script,style,noscript,nav,header,footer,aside,form,svg,iframe,[role=navigation]')

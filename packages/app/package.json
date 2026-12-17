@@ -26,12 +26,14 @@
     "generate:source-icons": "node scripts/gen-source-icons.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "5.3.0",
     "@kiwi-search/core": "workspace:*",
     "@kiwi-search/protocol": "workspace:*",
     "dompurify": "^3.2.6",
     "marked": "^16.4.1",
     "react": "^19.1.1",
-    "react-dom": "^19.1.1"
+    "react-dom": "^19.1.1",
+    "reicon-react": "1.2.6"
   },
   "devDependencies": {
     "@types/node": "^22.18.0",
