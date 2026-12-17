@@ -1,7 +1,8 @@
 import { DEFAULT_SYSTEMONE_ENDPOINT } from './decision';
-import { LLM_PRESETS, profileLlmSettings } from './llmProfiles';
+import { llmBaseUrl } from './llmEndpoints';
+import { LLM_API_FORMATS, LLM_PRESETS, profileLlmSettings } from './llmProfiles';
 import { SOURCES } from './sources';
-import type { FusionConfig, LlmSettings, Route, SearchMode, SourceId } from './types';
+import type { FusionConfig, LlmProfile, LlmSettings, Route, SearchMode, SourceId } from './types';
 import { httpOrigin } from './url';
 
 /**
@@ -144,12 +145,26 @@ const MIGRATIONS: Record<number, Migration> = {
   6: (stored) => {
     const judge = stored.judge as (Record<string, unknown> & { llm?: Partial<LlmSettings> }) | undefined;
     const upgrade = (llm: Partial<LlmSettings> | undefined): LlmSettings => {
-      const { selection, profiles, ...flat } = llm ?? {};
+      const { selection, profiles: storedProfiles, ...flat } = llm ?? {};
+      let profiles = storedProfiles;
+      if (storedProfiles?.custom) {
+        const { endpoint, ...custom } = storedProfiles.custom as Partial<LlmProfile> & {
+          endpoint?: { baseUrl?: unknown; apiFormat?: unknown };
+        };
+        const apiFormat = LLM_API_FORMATS.find((format) => format === endpoint?.apiFormat);
+        if (apiFormat && typeof endpoint?.baseUrl === 'string' && endpoint.baseUrl.length <= 2048) {
+          custom.baseUrl = endpoint.baseUrl;
+          custom.apiFormat = apiFormat;
+        }
+        profiles = { ...storedProfiles, custom };
+      }
       const migrated = profileLlmSettings({ ...LLM_PRESETS.deepseek, ...flat });
       const provider = migrated.selection!.provider;
       const legacy = migrated.profiles![provider]!;
       const received = profiles?.[provider];
-      const profile = { ...legacy, ...received };
+      const origin = httpOrigin(legacy.baseUrl);
+      const bareCustom = provider === 'custom' && typeof legacy.baseUrl === 'string' && origin && llmBaseUrl(legacy.baseUrl) === origin;
+      const profile = { ...legacy, ...(bareCustom ? { baseUrl: origin + '/chat/completions' } : {}), ...received };
       if (received?.apiKey !== undefined && !received.apiKeyOrigin) delete profile.apiKeyOrigin;
       return {
         ...migrated,

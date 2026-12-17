@@ -83,7 +83,7 @@ export function rememberSummary(
 ): void {
   if (!env.summaryCache || config.summary.provider !== 'api' || !entry.summary.trim()) return;
   const top = selectEvidence(results, config);
-  if (!top.length) return;
+  if (!top.length || entry.citations.some(({ url }) => !top.some((result) => result.url === url))) return;
   const key = summaryCacheKey(query, top, config, env, mode, false, news);
   env.summaryCache.set(key, entry, mode === 'news' ? NEWS_SUMMARY_CACHE_TTL_MS : SUMMARY_CACHE_TTL_MS);
 }
