@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CONFIG_VERSION, DEFAULT_CONFIG, mergeConfig, migrateConfig, usableSources } from '../src/config';
 import { BROWSER_ENGINES } from '../src/engines';
 import { llmUsable } from '../src/llm';
+import { llmEndpoint } from '../src/llmEndpoints';
 import { resolveLlmSettings } from '../src/llmProfiles';
 
 describe('config versioning', () => {
@@ -74,6 +75,15 @@ describe('config versioning', () => {
     expect(resolveLlmSettings(config.llm)).toEqual({ baseUrl, apiKey: 'mock-gateway-key', model: 'gateway-model' });
     expect(config.judge.llm.selection?.provider).toBe('ollama');
     expect(resolveLlmSettings(config.judge.llm)).toEqual({ baseUrl, apiKey: '', model: 'local-model' });
+  });
+
+  it('preserves the request path for a saved unversioned custom gateway', () => {
+    const config = mergeConfig(DEFAULT_CONFIG, migrateConfig({
+      version: 6, llm: { baseUrl: 'https://gateway.example/', apiKey: 'mock-key', model: 'gateway-model' },
+    }));
+    const { baseUrl, model, apiKey } = resolveLlmSettings(config.llm);
+    expect(apiKey).toBe('mock-key');
+    expect(llmEndpoint(baseUrl, 'chat-completions', model, false)).toBe('https://gateway.example/chat/completions');
   });
 
   it('gives a config stored before block lists existed the defaults, and fills what a partial one leaves out', () => {

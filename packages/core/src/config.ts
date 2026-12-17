@@ -1,4 +1,5 @@
 import { DEFAULT_SYSTEMONE_ENDPOINT } from './decision';
+import { llmBaseUrl } from './llmEndpoints';
 import { LLM_PRESETS, profileLlmSettings } from './llmProfiles';
 import { SOURCES } from './sources';
 import type { FusionConfig, LlmSettings, Route, SearchMode, SourceId } from './types';
@@ -149,7 +150,9 @@ const MIGRATIONS: Record<number, Migration> = {
       const provider = migrated.selection!.provider;
       const legacy = migrated.profiles![provider]!;
       const received = profiles?.[provider];
-      const profile = { ...legacy, ...received };
+      const origin = httpOrigin(legacy.baseUrl);
+      const bareCustom = provider === 'custom' && origin && llmBaseUrl(legacy.baseUrl) === origin;
+      const profile = { ...legacy, ...(bareCustom ? { baseUrl: origin + '/chat/completions' } : {}), ...received };
       if (received?.apiKey !== undefined && !received.apiKeyOrigin) delete profile.apiKeyOrigin;
       return {
         ...migrated,
